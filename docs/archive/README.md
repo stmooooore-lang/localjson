@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `fix-and-polish-localjson-i18n-seo.md` | Починка production после деплоя испанской i18n: SEO-блоки невидимы (FOUC), цвет кнопки Pro, стиль переключателя языка, favicon | Выполнен — правки в `index.html`, проверено `i18n-check.mjs` / `seo-check.mjs` |
 | `fix-ux-i18n-seo-complete.md` | Комплексная правка функциональности, UI/UX, вёрстки и переводов `index.html` | Выполнен — все 16 требований проверены, `final-polish-check.mjs` проходит |
+| `gsc-api-check.md` | GSC-01: выгрузка состояния индексации через Search Console API одной командой | Выполнен — `scripts/gsc-check.mjs` (+ общий модуль `scripts/gsc-api.mjs`), ноль зависимостей; прогнано в CI 2026-11-12, 7 URL: 4 PASS, 3 NEUTRAL. Уточнение: публичного Coverage-report эндпоинта не существует, требование выполнено через URL Inspection API (`DECISIONS.md`) |
 
 Ни один из этих брифов не является задачей: при чтении `tasks/` или
 `docs/archive/` не следует принимать их за открытую работу. Открытые
