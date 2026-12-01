@@ -187,3 +187,71 @@ pass, commit only this file:
     Chat-Source: <project> <date> <label>[, <label>, …]
 
 Commit locally. Never push — the push barrier is the owner's.
+
+## Review roles (critic, expert)
+Both roles are **dsh subagents with a clean context**, run through the harness's
+built-in subagent mechanism (native — see the dsh docs in deepseek-harness:
+`subagent`, `list_subagent_models`, `subagent-control`, `subagent-report`). A
+call is NOT a role switch inside the same chat: the subagent gets a fresh
+context, otherwise the review has no independence. The prompt for each role is
+its file in `docs/roles/` — `critic.md` for a brief, `expert.md` for a result.
+
+Who calls whom (one mechanism, tasks REVIEW-ROLES-ONE-MECHANISM /
+REVIEW-ROLES-FINISH):
+
+- **In the chat contour** the executor agent calls the **critic** subagent
+  with the brief before work, revises the brief on `needs revision` and calls
+  again; three rounds without `ready` escalate to the founder - the task is
+  not failed. Verified limitation (2026-11-25, finding B3): the queue's
+  headless profile has no native subagent bundle, so a task executed by the
+  queue cannot call a subagent itself - that contour gets the report
+  **delivered** instead (task CHAT-NOTIFICATIONS-PARITY, raised to the head
+  of this queue).
+- **On the report** of a finished task the agent **calls the expert subagent
+  itself**, with the report, the diff and the acceptance output; a report
+  pasted into this chat is the trigger, no separate command from the founder
+  is needed. The queue only delivers the report to the agent, it never calls a
+  role. Delivery state (2026-11-26, PARITY-FIRST-IMPLEMENT): with
+  `QUEUE_REVIEW_DELIVERY=1` the queue writes
+  `docs/decisions.d/<ID>-review-packet.md` (same option name in the local
+  queue and the cloud executor, off by default) and **delivers its path and
+  the task report to the founder's own Telegram channel**; with the option
+  off the queue stays silent about the packet, the unconditional
+  task-status report is still sent (the cloud has no such option either).
+  The same channel carries the escalation packet where a real block reaches
+  the founder. Still NOT built: the queue cannot wake the dsh agent itself
+  (B3 - no native subagent bundle in the headless profile), so the packet
+  reaches the agent through the founder; and the cloud contour has no
+  diagnoster and no escalation point to mirror yet, which the parity task
+  records as an open item, not as done.
+- The expert writes its verdict to `docs/decisions.d/<ID>-expert.md`. `return`
+  goes back to the executor in the dialogue; three rounds without `accept`
+  escalate to the founder, the task is not failed, and no role ever changes the
+  status of the task row.
+- The decision on the intent and on acceptance stays with the founder.
+
+The delivery option — `QUEUE_REVIEW_DELIVERY=1`, the same name in the local
+queue and the cloud executor, off by default — makes the queue write
+`docs/decisions.d/<ID>-review-packet.md` after an acceptance PASS. Everything
+else is the mechanism above, and with the option off the flow is exactly what
+it was. Cloning into a new repo means copying `docs/roles/` and switching the
+option on: no rewrite, no second mechanism.
+
+Mechanism: the built-in dsh subagent, see the dsh docs in deepseek-harness.
+Both roles are **dsh subagents with a clean context**, run through the harness's
+built-in subagent mechanism (native — see the dsh docs in deepseek-harness:
+`subagent`, `list_subagent_models`, `subagent-control`, `subagent-report`). A
+call is NOT a role switch inside the same chat: the subagent gets a fresh
+context, otherwise the review has no independence. The prompt for each role is
+its file in `docs/roles/` — `critic.md` for a brief, `expert.md` for a result.
+These are review roles (a brief before work, a result after acceptance); any
+"expert" already named in this file for another purpose is a different thing.
+
+- **Before** work starts on a task — call the **critic** with the brief.
+- **After** acceptance has passed — call the **expert** with the report, the
+  diff and the acceptance output.
+- Both are subagents with a clean context, never a role switch in the same chat
+  (without that there is no independence).
+- The decision on the intent and on acceptance stays with the founder.
+
+Mechanism: the built-in dsh subagent, see the dsh docs in deepseek-harness.

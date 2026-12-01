@@ -105,11 +105,14 @@ async function main() {
     serviceAccount: creds.clientEmail,
     checkedAt: new Date().toISOString(),
     urlsChecked: 0,
-    summary: { pass: 0, warn: 0, fail: 0, unknown: 0 },
+    summary: { pass: 0, warn: 0, fail: 0, unknown: 0, errors: 0 },
     results: [],
   };
 
   let problems = 0;
+  // Stays true until at least one URL actually comes back with a verdict.
+  // A run where every call errored produced nothing and must NOT exit 0 -
+  // otherwise a broken integration paints the report green.
   let allFailed = true;
 
   for (let i = 0; i < urls.length; i++) {
@@ -121,8 +124,8 @@ async function main() {
 
     if (result.error) {
       console.error('[GSC] ' + url + ' -> ' + result.error);
+      report.summary.errors++;
       report.results.push({ url, error: result.error });
-      allFailed = false;
       continue;
     }
 
@@ -130,7 +133,9 @@ async function main() {
       (result.verdict === 'NEUTRAL' ? 'warn' :
         (result.verdict === 'FAIL' ? 'fail' : 'unknown'));
 
-    if (bucket === 'fail') problems++;
+    // "not a clean PASS" is what the report is for: a NEUTRAL page is not
+    // indexed, a FAIL page has an actual error. Both need attention.
+    if (bucket === 'warn' || bucket === 'fail') problems++;
     if (bucket !== 'unknown') allFailed = false;
 
     report.summary[bucket]++;
@@ -169,6 +174,7 @@ async function main() {
     console.log('  NEUTRAL (warn)  : ' + s.warn);
     console.log('  FAIL   (bad)    : ' + s.fail);
     console.log('  UNKNOWN         : ' + s.unknown);
+    if (s.errors > 0) console.log('  ERRORS (broken) : ' + s.errors);
   }
 
   if (OUT_FILE) {
@@ -192,9 +198,14 @@ async function main() {
     process.exit(2);
   }
 
-  if (problems === 0) {
+  // "nothing to fix" may only be claimed when every URL actually answered
+  // and was a clean PASS; partial errors must not be reported as success.
+  if (report.summary.errors > 0) {
+    console.log('[GSC] ' + report.summary.errors + ' URL(s) could not be checked at all - re-run');
+  }
+  if (problems === 0 && report.summary.errors === 0) {
     console.log('[GSC] all checked URLs are PASS - nothing to fix');
-  } else {
+  } else if (problems > 0) {
     console.log('[GSC] ' + problems + ' URL(s) need attention - listed above, worst first');
   }
 }
