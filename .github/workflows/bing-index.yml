@@ -1,0 +1,70 @@
+name: Bing Index
+
+# Bing, unlike Google, has a public submission API with a readable quota, so
+# this bot submits by itself. The founder is asked once a day, and only when
+# an answer is needed (scripts/bing-index.mjs).
+on:
+  schedule:
+    - cron: '0 9,21 * * *' # 09:00 and 21:00 UTC, twice a day
+  workflow_dispatch:
+
+concurrency:
+  group: bing-index
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    # A hung run would otherwise block the group until GitHub's own limit.
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history for the rebase at the bottom: the default shallow
+          # clone cannot rebase onto commits pushed after checkout, and this
+          # repo's bot pushes to main every run.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run bing-index script
+        env:
+          BING_API_KEY: ${{ secrets.BING_API_KEY }}
+          BING_SITE_URL: 'https://localjson-black.vercel.app/'
+          # Days after a submission before the founder is asked about it.
+          BING_ASK_AFTER_DAYS: '3'
+          # Minimum days between two questions about the same URL.
+          BING_ASK_EVERY_DAYS: '3'
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node scripts/bing-index.mjs
+      - name: Persist queue state (with retry + rebase on conflict)
+        run: |
+          git config --global user.name 'LocalJSON Bot'
+          git config --global user.email 'bot@localjson.dev'
+
+          for attempt in 1 2 3; do
+            # A half-finished rebase leaves unmerged files, and the next
+            # `git commit` would fail on an inconsistent index.
+            git rebase --abort 2>/dev/null || true
+            git add state/bing-queue.json
+            if git diff --cached --quiet; then
+              echo "No changes to commit"
+              exit 0
+            fi
+            git commit -m "bot: update Bing indexing queue"
+
+            # Try push with rebase on conflict
+            if git pull --rebase origin main && git push; then
+              echo "Push succeeded on attempt $attempt"
+              exit 0
+            else
+              echo "Push failed (attempt $attempt), retrying..."
+              sleep 5
+            fi
+          done
+
+          echo "All push attempts failed"
+          exit 1

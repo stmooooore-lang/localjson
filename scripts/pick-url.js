@@ -1,461 +1,671 @@
-// pick-url.js - interactive GSC indexing-reminder bot.
+// pick-url.js - event-driven queue for GSC "Request indexing" reminders.
 //
-// Maintains a persistent queue of URLs (state/gsc-queue.json) that still
-// need to be submitted to Google Search Console, and sends a daily
-// reminder for the first URL in the queue with two inline buttons:
+// The Google Search Console "Request indexing" quota is small, unknown, and
+// per-property. Measured on this property it has refused two URLs every day
+// for a month (founder's screenshot, 2026-11-30), so the previous behaviour -
+// one Telegram prompt per day and one wasted quota press per click - is a
+// slow-burn test of whether the property's status changes.
 //
-//   "✅ Готово"  -> the URL is indexed, drop it from the queue
-//   "⏳ Квота"   -> GSC daily quota used up, keep the URL at the head
-//                   of the queue so it is retried tomorrow
+// This version is an event queue driven by Google's own answers:
 //
-// Button presses are read via Telegram Bot API getUpdates (offset is
-// tracked as lastUpdateId), so the workflow can commit the state file
-// back to the repo between runs.
+//  - A URL is inspected on its schedule; the URL Inspection API has its own
+//    separate quota (~2000/day per property) and does not consume the request
+//    quota at all.
+//  - "quota" means "Google refused the press" - three in a row park the URL
+//    until Google changes it. Parked URLs stay in the queue, so a blacklist
+//    never forms.
+//  - A parked URL unpark only for the one coverageState where asking again
+//    is actually the remedy: "Crawled - currently not indexed". A change into
+//    another not-indexed state, or an inspection error, keeps it parked -
+//    unparking on noise would restart the loop we are stopping.
+//  - Nothing needs asking and no press needs acknowledging = silence. Sending
+//    "everything is indexed" while two URLs are stuck is false.
 //
-// Flow per run:
-//   1. getUpdates (offset = lastUpdateId)  -> consume button presses
-//   2. mutate pending accordingly, save lastUpdateId
-//   3. GSC filter: remove URLs that are already indexed (PASS + Submitted and indexed)
-//   4. take first pending URL (or report "all done")
-//   5. sendMessage with InlineKeyboardMarkup
+// State: state/gsc-queue.json
+//   pending: [{url, lastAsked, lastCoverage, quotaCount, parked, parkedCoverage}]
+//   - lastAsked  date of the last prompt for this URL
+//   - quotaCount consecutive "My limits reached" presses
+//   - parked     no prompt for this URL until Google changes its state
 //
-// Requires: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
-// Optional: GSC_SERVICE_ACCOUNT_JSON for automatic GSC filtering
+// Startup phrase (default): silence - it is a wrong name for this state.
 
-const fs = require('fs');
-const path = require('path');
+'use strict';
 
-const ROOT = path.resolve(__dirname, '..');
-const SITEMAP_PATH = path.join(ROOT, 'sitemap.xml');
-const STATE_PATH = path.join(ROOT, 'state', 'gsc-queue.json');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 
-const GSC_BASE =
-  'https://search.google.com/search-console/inspect?resource_id=https://localjson-black.vercel.app/&url=';
+const STATE_PATH = path.join(__dirname, '..', 'state', 'gsc-queue.json');
+// sitemap.xml sits at the repository root; blog/assets/ only holds images.
+const SITEMAP_PATH = path.join(__dirname, '..', 'sitemap.xml');
+const SITEMAP_URL = 'https://localjson-black.vercel.app/sitemap.xml';
 
-const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+const GSC_SERVICE_ACCOUNT_JSON = process.env.GSC_SERVICE_ACCOUNT_JSON;
 
-// The reminder itself is rate-limited. The workflow used to run once a day
-// and could therefore send on every wake-up; it now runs every 15 minutes
-// (see .github/workflows/daily-index-reminder.yml) so that button presses
-// get answered within minutes instead of the next morning. That makes a
-// guard necessary: without it the chat would receive ~96 reminders a day.
-// Only the *send* is gated — getUpdates and the press handling still run on
-// every wake-up, which is the whole point of the new schedule.
-//
-// Timezone is Spanish time: the /es/ version is why the bot's prompts are in
-// Russian for the owner but the product audience is Spanish-speaking, so
-// reminders are anchored to Madrid rather than to the runner's UTC clock.
-// Override with BOT_TZ.
-const BOT_TZ = process.env.BOT_TZ || 'Europe/Madrid';
-const BOT_SEND_FROM_HOUR = Number.isFinite(Number(process.env.BOT_SEND_FROM_HOUR))
-  ? Number(process.env.BOT_SEND_FROM_HOUR)
-  : 9; // 09:00 local — a single reminder per morning
+const ASK_EVERY_N_DAYS = Number(process.env.ASK_EVERY_N_DAYS || '3');
+const PARK_AFTER_QUOTA = Number(process.env.PARK_AFTER_QUOTA || '3');
 
-// Calendar date in the bot's timezone, not in UTC: GitHub Actions runs in
-// UTC, so a UTC "day" boundary would put the reminder at 01:00-03:00 in
-// Spanish time, in the middle of the night.
-function zonedToday() {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: BOT_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date());
-  const get = t => (parts.find(p => p.type === t) || {}).value || '';
-  return { date: get('year') + '-' + get('month') + '-' + get('day'), hour: Number(get('hour')) || 0 };
+// Only the coverageState where pressing "Request indexing" again is the
+// documented remedy. Everything else inspected while parked leaves the park
+// alone; a URL that becomes fully indexed is dropped, not unparked.
+const COVERAGE_ASK_AGAIN = 'Crawled - currently not indexed';
+
+// Prompts go out in a morning window (UTC). A reminder at 23:00 cannot
+// be acted on, and a reminder at 03:00 is noise.
+// Configurable because the founder's day is not UTC, and so that a test can
+// exercise the send path without waiting for the window. Defaults are the
+// intended production window: 05:00-10:00 UTC.
+const ASK_WINDOW = {
+  startH: Number(process.env.ASK_WINDOW_START_H || '5'),
+  endH: Number(process.env.ASK_WINDOW_END_H || '10'),
+};
+
+// Google has no request-indexing quota at all - the model doesn't know a
+// property's quota until the UI reports the refuse.
+const RESULT_QUOTA_REFUSED_CODES = ['RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED'];
+
+const GSC_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
+
+// --- moment helpers -------------------------------------------------------
+
+// Day boundaries are UTC everywhere - parseDate, formatDate and daysBetween
+// all agree with each other, and with the morning window below, which reads
+// UTC hours. Using local midnight here would, in any timezone ahead of UTC,
+// stamp "yesterday" on a message sent at 12:00 local, and the day gate would
+// let the same prompt out twice.
+function startOfDay(date) {
+  const d = new Date(date);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
 }
 
-if (!TOKEN || !CHAT_ID) {
-  console.error('Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID env vars');
-  process.exit(1);
+function addDays(date, days) {
+  const d = startOfDay(date);
+  d.setDate(d.getDate() + Number(days || 0));
+  return d;
 }
 
-/* ------------------------------------------------------------- state I/O */
+function daysBetween(fromDate, toDate) {
+  const MS_PER_DAY = 24 * 60 * 60 * 1000;
+  return Math.round((startOfDay(toDate) - startOfDay(fromDate)) / MS_PER_DAY);
+}
 
-function readSitemapUrls() {
-  if (!fs.existsSync(SITEMAP_PATH)) {
-    console.error('sitemap.xml not found at ' + SITEMAP_PATH);
-    return [];
+function formatDate(date) {
+  return startOfDay(date).toISOString().slice(0, 10);
+}
+
+function parseDate(value) {
+  if (!value) return null;
+  const d = new Date(String(value) + 'T00:00:00Z');
+  const iso = d.toISOString().slice(0, 10);
+  if (String(value) !== iso) {
+    console.warn('[state] ignoring unparseable date: ' + JSON.stringify(value));
+    return null;
   }
-  const xml = fs.readFileSync(SITEMAP_PATH, 'utf8');
-  const matches = xml.match(/<loc>(.*?)<\/loc>/g) || [];
-  return matches.map(m => m.replace(/<\/?loc>/g, '').trim()).filter(Boolean);
+  return d;
 }
 
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// --- state ----------------------------------------------------------------
+
+// The queue file is plain JSON. The fallback below is a safety net, not a
+// normal path: a truncated state file - or one left unmerged by a failed
+// push - must not reset lastSentDate, which would send the same prompt twice.
 function loadState() {
-  if (!fs.existsSync(STATE_PATH)) {
-    // First run: seed from sitemap, keeping sitemap order.
-    const urls = readSitemapUrls();
-    console.log('[queue] state file absent, seeding from sitemap (' + urls.length + ' URLs)');
-    return { pending: urls, lastUpdateId: 0 };
-  }
+  const fallback = () => ({
+    pending: [],
+    lastUpdateId: 0,
+    lastSentDate: '',
+    askedUrl: null,
+    lastSecondsUrl: null,
+  });
+  let raw;
   try {
-    const raw = fs.readFileSync(STATE_PATH, 'utf8');
-    const parsed = JSON.parse(raw);
-    // Spread first so fields this script does not own (lastSentDate, and
-    // anything a later version adds) survive a save instead of being
-    // silently dropped.
+    raw = fs.readFileSync(STATE_PATH, 'utf8');
+  } catch (err) {
+    console.warn('[state] no queue file - seeding from sitemap on first save');
     return {
-      ...parsed,
-      pending: Array.isArray(parsed.pending) ? parsed.pending : [],
-      lastUpdateId: Number.isFinite(parsed.lastUpdateId) ? parsed.lastUpdateId : 0,
+      pending: [],
+      lastUpdateId: 0,
+      lastSentDate: '',
+      askedUrl: null,
+      lastSecondsUrl: null,
     };
-  } catch (err) {
-    console.error('[queue] failed to parse ' + STATE_PATH + ': ' + err.message);
-    console.error('[queue] falling back to sitemap order');
-    return { pending: readSitemapUrls(), lastUpdateId: 0 };
   }
+  let state;
+  try {
+    state = JSON.parse(raw);
+  } catch (err) {
+    console.error('[state] queue file unreadable, starting empty: ' + err.message);
+    const salvaged = raw.match(/"lastSentDate"\s*:\s*"(\d{4}-\d{2}-\d{2})"/);
+    if (salvaged) {
+      // Keep the gate we do know about, lose everything we cannot parse.
+      return {
+        pending: [],
+        lastUpdateId: 0,
+        lastSentDate: salvaged[1],
+        askedUrl: null,
+        lastSecondsUrl: null,
+      };
+    }
+    return fallback();
+  }
+  return migrateState(state);
 }
 
-function saveState(state) {
-  const json = JSON.stringify(state, null, 2) + '\n';
-  try {
-    fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
-    // Write-then-rename so a crash mid-write cannot truncate the state.
-    const tmp = STATE_PATH + '.tmp';
-    fs.writeFileSync(tmp, json, 'utf8');
-    fs.renameSync(tmp, STATE_PATH);
-    console.log('[queue] state saved -> ' + STATE_PATH);
-  } catch (err) {
-    // Not fatal: the reminder still goes out, state just stays stale.
-    console.warn('[queue] could not save state: ' + err.message);
-  }
-}
-
-/* -------------------------------------------------------- GSC filtering */
-
-// GSC filtering is optional: if GSC_SERVICE_ACCOUNT_JSON is not set,
-// the bot works without it (legacy behaviour).
-async function filterIndexedUrls(state) {
-  const saJson = process.env.GSC_SERVICE_ACCOUNT_JSON;
-  if (!saJson) {
-    console.log('[queue] GSC_SERVICE_ACCOUNT_JSON not set — skipping GSC filter');
-    return state;
-  }
-
-  // Dynamic import works from CommonJS; the module is ESM but exports
-  // are static so await import() returns the namespace.
-  const gsc = await import('./gsc-api.mjs');
-
-  let creds;
-  try {
-    creds = gsc.loadCredentials();
-  } catch (err) {
-    console.warn('[queue] GSC credentials invalid: ' + err.message);
-    return state;
-  }
-
-  let token;
-  try {
-    token = await gsc.getAccessToken(creds);
-  } catch (err) {
-    console.warn('[queue] GSC auth failed: ' + err.message);
-    return state;
-  }
-
-  // We only check the URLs currently in the queue.
-  const urls = state.pending;
-  if (!urls.length) {
-    console.log('[queue] queue empty — nothing to filter');
-    return state;
-  }
-
-  console.log('[queue] checking ' + urls.length + ' URL(s) against GSC...');
-
-  const filtered = [];
-  for (let i = 0; i < urls.length; i++) {
-    const url = urls[i];
-    if (i > 0) await new Promise(r => setTimeout(r, 250)); // polite delay
-
-    let result;
-    try {
-      const res = await gsc.inspectUrl(token, gsc.SITE_URL, url);
-      result = res;
-    } catch (err) {
-      console.warn('[queue] GSC inspect error for ' + url + ': ' + err.message);
-      filtered.push(url); // keep on error — don't drop silently
-      continue;
+// Format history: array of plain strings (very old) an array of
+// entries (current). Both map to objects. Fields are preserved verbatim, so
+// nothing is lost in transition and an unknown field isn't discarded.
+function migrateState(state) {
+  if (!Array.isArray(state.pending)) state.pending = [];
+  const today = formatDate(new Date());
+  state.pending = state.pending.map(entry => {
+    if (typeof entry === 'string') {
+      return normaliseEntry({
+        url: entry,
+        lastAsked: null,
+        lastCoverage: null,
+        quotaCount: 0,
+        parked: false,
+        parkedCoverage: null,
+      }, today);
     }
-
-    if (result.error) {
-      console.warn('[queue] ' + url + ' -> GSC error: ' + result.error);
-      filtered.push(url); // keep on error
-      continue;
-    }
-
-    const isIndexed = result.verdict === 'PASS' &&
-      (result.coverageState === 'Submitted and indexed' || result.coverageState === 'Indexed');
-
-    if (isIndexed) {
-      console.log('[queue] DROPPING (already indexed): ' + url + ' [' + result.coverageState + ']');
-      // Do NOT add to filtered — drop it
-    } else {
-      console.log('[queue] KEEPING (not indexed): ' + url + ' [' + result.coverageState + ']');
-      filtered.push(url);
-    }
-
-    // Polite delay between API calls
-    if (i < urls.length - 1) await new Promise(r => setTimeout(r, 250));
-  }
-
-  const dropped = urls.length - filtered.length;
-  if (dropped > 0) {
-    console.log('[queue] GSC filter: dropped ' + dropped + ' indexed URL(s), ' + filtered.length + ' remain');
-  }
-  state.pending = filtered;
+    return normaliseEntry(entry, today);
+  });
   return state;
 }
 
-/* -------------------------------------------------------- telegram calls */
+function normaliseEntry(entry, today) {
+  const lastAsked = parseDate(entry.lastAsked);
+  return {
+    ...entry,
+    url: String(entry.url),
+    lastAsked: lastAsked ? formatDate(lastAsked) : null,
+    // A day in the future or a nonsense value must not block the URL.
+    quotaCount: Number(entry.quotaCount) || 0,
+    parked: Boolean(entry.parked),
+    parkedCoverage: entry.parkedCoverage ? String(entry.parkedCoverage) : null,
+    lastCoverage: entry.lastCoverage ? String(entry.lastCoverage) : null,
+  };
+}
 
-const API = 'https://api.telegram.org/bot' + TOKEN;
-const MAX_ATTEMPTS = 3;
-const RETRY_DELAY_MS = 10000;
-const FETCH_TIMEOUT_MS = 20000;
+function saveState(state) {
+  // Write to a temporary file and rename, so a failure never leaves a
+  // truncated queue - which loadState() has to parse.
+  const tmp = STATE_PATH + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
+  fs.renameSync(tmp, STATE_PATH);
+}
 
-async function tg(method, body, label) {
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+function readSitemapUrls() {
+  try {
+    const xml = fs.readFileSync(SITEMAP_PATH, 'utf8');
+    const urls = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1]);
+    if (urls.length === 0) console.warn('[sitemap] no URLs found in blog/assets/sitemap.xml');
+    return urls;
+  } catch (err) {
+    console.error('[sitemap] ' + err.message);
+    return [];
+  }
+}
+
+// Seed a fresh queue from the live sitemap, so a blog post is tracked the day
+// it appears. Existing entries are preserved, unknown ones dropped.
+function seedFromSitemap(state) {
+  const existing = new Set(state.pending.map(e => e.url));
+  for (const url of readSitemapUrls()) {
+    if (!existing.has(url)) {
+      state.pending.push(normaliseEntry({
+        url,
+        lastAsked: null,
+        lastCoverage: null,
+        quotaCount: 0,
+        parked: false,
+        parkedCoverage: null,
+      }, formatDate(new Date())));
+    }
+  }
+  return state;
+}
+
+// --- GSC -----------------------------------------------------------------
+
+async function createGsc() {
+  if (!GSC_SERVICE_ACCOUNT_JSON) return null;
+  let credentials;
+  try {
+    credentials = JSON.parse(GSC_SERVICE_ACCOUNT_JSON);
+  } catch (err) {
+    console.error('[gsc] GSC_SERVICE_ACCOUNT_JSON is not valid JSON: ' + err.message);
+    return null;
+  }
+  if (!credentials || credentials.type !== 'service_account') {
+    console.error('[gsc] credentials are not a service_account object');
+    return null;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claim = Buffer.from(JSON.stringify({
+    iss: credentials.client_email,
+    scope: GSC_SCOPE,
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  })).toString('base64url');
+  const signingInput = header + '.' + claim;
+  const sign = crypto.createSign('RSA-SHA256');
+  sign.update(signingInput);
+  const signature = sign.sign(credentials.private_key, 'base64url');
+  const assertion = signingInput + '.' + signature;
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-      let res;
-      try {
-        res = await fetch(API + '/' + method, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        console.error('[' + label + '] API error (attempt ' + attempt + '):', data);
-        if (attempt < MAX_ATTEMPTS) {
-          await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
-          continue;
-        }
-        return null;
-      }
-      return data;
-    } catch (err) {
-      console.warn(
-        '[' + label + '] network error (attempt ' + attempt + '/' + MAX_ATTEMPTS + '): ' + err.message
-      );
-      if (attempt < MAX_ATTEMPTS) {
-        await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion,
+        }),
+      });
+      if (tokenRes.status === 429) {
+        console.warn('[gsc] token rejected as rate-limited (attempt ' + attempt + ')');
+        await sleep(3000 * attempt);
         continue;
       }
+      if (!tokenRes.ok) {
+        console.error('[gsc] token request failed: ' + tokenRes.status);
+        return null;
+      }
+      const { access_token } = await tokenRes.json();
+      if (!access_token) {
+        console.error('[gsc] token response had no access_token');
+        return null;
+      }
+      return async (url) => {
+        for (let inspectAttempt = 1; inspectAttempt <= 4; inspectAttempt++) {
+          try {
+            const res = await fetch('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', {
+              method: 'POST',
+              headers: {
+                Authorization: 'Bearer ' + access_token,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ inspectionUrl: url, siteUrl: SITE_URL }),
+            });
+            if (res.status === 429) {
+              console.error('[gsc] inspection rate-limited (HTTP 429)');
+              return { error: true };
+            }
+            if (!res.ok) {
+              console.error('[gsc] inspection failed: HTTP ' + res.status + ' for ' + url);
+              return { error: true };
+            }
+            return await res.json();
+          } catch (err) {
+            console.error('[gsc] inspection network error for ' + url + ': ' + err.message);
+            return { error: true };
+          }
+        }
+        return { error: true };
+      };
+    } catch (err) {
+      console.error('[gsc] token network error: ' + err.message);
       return null;
     }
   }
   return null;
 }
 
-// Telegram's HTML parse mode rejects raw &, < and > in the message text and
-// fails the send outright, so any URL carrying a query string is escaped
-// before it goes into <code>.
-const escapeHtml = (s) =>
-  String(s).replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>');
+const SITE_URL = 'https://localjson-black.vercel.app/';
 
-const getUpdates = offset =>
-  tg('getUpdates', { offset, timeout: 0, allowed_updates: ['callback_query'] }, 'getUpdates');
+const VERDICT_PASS = 'PASS';
+const VERDICT_NEUTRAL = 'NEUTRAL';
 
-const answerCallbackQuery = (id, text) =>
-  tg(
-    'answerCallbackQuery',
-    text ? { callback_query_id: id, text } : { callback_query_id: id },
-    'answerCallback'
-  );
+function verdictOf(inspectionResult) {
+  if (!inspectionResult) return null;
+  const r = inspectionResult.inspectionResult;
+  if (!r || r.error) return null;
+  const s = r.indexStatusResult;
+  if (!s) return null;
+  return { verdict: s.verdict, coverageState: s.coverageState || '' };
+}
 
-// Toast text shown on the pressed button. Answering with text is what makes
-// the press visible; answering without it only stops the spinner silently.
-const TOAST = {
-  done: '✅ Принято!',
-  quota: '⏳ Сработала квота',
-};
+// Inspects every queued URL, parked ones included, because a parked URL
+// changing state is exactly what this bot exists to notice. Dropped URLs are
+// gone. Errors leave the entry untouched - an error is not a coverage change.
+async function filterIndexedUrls(state, gsc) {
+  let changed = false;
+  let resumedNote = '';
 
-// Message that replaces the prompt after a press, replacing the keyboard.
-const ackText = (text, count) => text + ' Осталось в очереди: ' + count + ' стр.';
+  for (let i = 0; i < state.pending.length; i++) {
+    const entry = state.pending[i];
+    const result = await gsc(entry.url);
+    if (result && result.error) {
+      console.warn('[gsc] inspection failed for ' + entry.url + ' - entry left untouched');
+      continue;
+    }
+    const v = verdictOf(result);
+    if (!v) {
+      console.warn('[gsc] no verdict for ' + entry.url);
+      continue;
+    }
+    const stateLine = v.verdict + ' / ' + v.coverageState;
 
-// Replaces the message text and drops the inline keyboard in one call, so
-// the buttons visually disappear once acted on. Non-fatal: Telegram
-// rejects edits on messages older than 48h or when nothing changed.
-const editMessageText = (chatId, messageId, text) =>
-  tg(
-    'editMessageText',
-    {
-      chat_id: chatId,
-      message_id: messageId,
-      text,
-      parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [] },
-    },
-    'editMessageText'
-  );
-
-const sendMessage = (text, replyMarkup) =>
-  tg(
-    'sendMessage',
-    {
-      chat_id: CHAT_ID,
-      text,
-      parse_mode: 'HTML',
-      reply_markup: replyMarkup, // undefined -> omitted -> plain text
-    },
-    'sendMessage'
-  );
-
-/* ------------------------------------------------------------------- main */
-
-async function main() {
-  let state = loadState();
-
-  // --- 1. drain pending button presses --------------------------------
-  let offset = state.lastUpdateId || 0;
-  const updatesData = await getUpdates(offset);
-
-  if (updatesData && updatesData.ok) {
-    const updates = updatesData.result || [];
-    console.log('[queue] ' + updates.length + ' new update(s) from offset ' + offset);
-
-    let doneCount = 0;
-    let quotaCount = 0;
-
-    // Single chronological pass: acknowledge each button, then apply its
-    // effect. "quota" leaves the head URL in place (retried next run);
-    // "done" drops it.
-    for (const update of updates) {
-      // Track the highest seen id so the next run starts after it.
-      if (update.update_id >= offset) offset = update.update_id + 1;
-
-      const cb = update.callback_query;
-      if (!cb) continue;
-
-      console.log('[queue] callback_query data=' + cb.data + ' from=' + (cb.from && cb.from.id));
-
-      // Stop the spinner on the button and confirm the press with a toast;
-      // non-fatal if it fails.
-      await answerCallbackQuery(cb.id, TOAST[cb.data]);
-
-      // Feedback shown in place of the prompt, replacing the keyboard.
-      const chatId = cb.message && cb.message.chat && cb.message.chat.id;
-      const messageId = cb.message && cb.message.message_id;
-      const ackInPlace = (status) => {
-        if (!chatId || !messageId) return Promise.resolve();
-        return editMessageText(chatId, messageId, status);
-      };
-
-      if (cb.data === 'done') {
-        doneCount++;
-        if (state.pending.length > 0) {
-          const removed = state.pending.shift();
-          console.log('[queue] DONE -> removed from queue: ' + removed);
-          await ackInPlace(ackText('✅ Индекс страницы запрошен.', state.pending.length));
-        } else {
-          console.log('[queue] DONE ignored, queue already empty');
-          await ackInPlace(ackText('✅ Индекс страницы запрошен.', state.pending.length));
-        }
-      } else if (cb.data === 'quota') {
-        quotaCount++;
-        const head = state.pending[0] || '(очередь пуста)';
-        console.log('[queue] QUOTA -> kept at head: ' + head);
-        await ackInPlace(ackText('⏳ Сработала квота.', state.pending.length));
-      } else {
-        console.log('[queue] unknown callback data, ignored: ' + cb.data);
-      }
+    if (v.verdict === VERDICT_PASS) {
+      console.log('[gsc] INDEXED: ' + entry.url + ' - dropped from the queue');
+      state.pending.splice(i, 1);
+      i--;
+      changed = true;
+      continue;
     }
 
-    console.log('[queue] processed presses: ' + doneCount + ' done, ' + quotaCount + ' quota');
-  } else {
-    // getUpdates failed on all retries. Proceed with the local queue;
-    // the offset stays as-is and the same button may be re-read later,
-    // which is safe: "quota" is idempotent and a repeat "done" just
-    // shifts whatever is now at the head.
-    console.warn('[queue] getUpdates unavailable — proceeding with local queue state');
+    if (entry.parked) {
+      if (v.verdict === VERDICT_NEUTRAL && v.coverageState === COVERAGE_ASK_AGAIN) {
+        // The only not-indexed state where a new press is the documented
+        // remedy: Google crawled it and did not take it. Every other state
+        // keeps the park, including errors and "Discovered".
+        entry.parked = false;
+        entry.parkedCoverage = null;
+        entry.quotaCount = 0;
+        entry.lastCoverage = v.coverageState;
+        entry.lastAsked = null;
+        resumedNote += '\n🔄 <b>Google изменил состояние:' + escapeHtml(entry.url) + '</b>\n'
+          + 'Сейчас: <code>' + escapeHtml(v.coverageState) + '</code>\n'
+          + 'Запрос индексирования снова уместен.';
+        console.log('[gsc] unparked: ' + entry.url + ' -> ' + stateLine);
+        changed = true;
+        continue;
+      }
+      if (v.coverageState !== entry.lastCoverage) {
+        // Still parked, but record the movement so the next compare is
+        // against today, not against the day it was parked.
+        entry.lastCoverage = v.coverageState;
+        changed = true;
+      }
+      console.log('[gsc] parked: ' + entry.url + ' (' + stateLine + ') - no prompt');
+      continue;
+    }
+
+    if (v.coverageState !== entry.lastCoverage) {
+      entry.lastCoverage = v.coverageState;
+      changed = true;
+    }
+    console.log('[gsc] queued: ' + entry.url + ' (' + stateLine + ')');
   }
 
-  // --- 2. GSC filter: drop URLs that are already indexed ----------------
-  state = await filterIndexedUrls(state);
-
-  // --- 3. pick the head of the queue -----------------------------------
-  const nextUrl = state.pending[0];
-
-  // --- 4. persist state BEFORE sending ----------------------------------
-  // Saving first means a failed send still advances lastUpdateId, so
-  // button presses are not re-processed forever.
-  state.lastUpdateId = offset;
-  saveState(state);
-
-  // --- 5. send, but at most one reminder per morning ---------------------
-  // Presses were already handled above and the state is already saved, so
-  // skipping the send is a complete run: the bot woke up, did its job, and
-  // goes back to sleep without spamming the chat 96 times a day.
-  const today = zonedToday();
-  const alreadySent = state.lastSentDate === today.date;
-  const inSendWindow = today.hour >= BOT_SEND_FROM_HOUR;
-
-  if (alreadySent) {
-    console.log('[queue] reminder already sent today (' + today.date + ') — not sending again');
-  } else if (!inSendWindow) {
-    console.log(
-      '[queue] before the send window (hour ' + today.hour + ' < ' + BOT_SEND_FROM_HOUR +
-      ' in ' + BOT_TZ + ') — press checks only, not sending'
-    );
+  // Every URL parked is the designed state, not an error case: it means the
+  // property has been asked three times and Google keeps refusing.
+  if (!changed && state.pending.length > 0 && state.pending.every(e => e.parked)) {
+    return { resumedNote, silent: true };
   }
+  return { resumedNote, silent: false };
+}
 
-  if (alreadySent || !inSendWindow) return;
-
-  let message;
-  let replyMarkup;
-
-  if (!nextUrl) {
-    message = '✅ Все страницы проиндексированы. Очередь GSC пуста.';
-    replyMarkup = undefined; // no buttons when there is nothing to act on
-    console.log('[queue] queue empty — nothing to submit today');
-  } else {
-    const gscLink = GSC_BASE + encodeURIComponent(nextUrl);
-    // The inspect link is printed as bare text, not as an <a> anchor: Telegram
-    // pops a confirmation dialog for links in the message body, and a raw URL
-    // is only offered for copy — no dialog, no dead end. It still has to be
-    // escaped, because parse_mode is HTML and a bare & fails the parse.
-    message =
-      '⏰ Запросите индексацию в GSC\n\n' +
-      escapeHtml(gscLink) +
-      '\n\nСтраница (клик — копирование):\n' +
-      '<code>' + escapeHtml(nextUrl) + '</code>' +
-      '\n\nОсталось в очереди: ' +
-      state.pending.length +
-      ' стр.';
-    // No URL button: an inline-keyboard URL button also raises a confirmation
-    // dialog, which costs an extra tap. The message carries both URLs as text,
-    // and these buttons only report what was done.
-    replyMarkup = {
-      inline_keyboard: [
-        [{ text: '✅ Готово', callback_data: 'done' }],
-        [{ text: '⏳ Квота', callback_data: 'quota' }],
-      ],
-    };
-    console.log('[queue] next URL to index: ' + nextUrl);
+// Which URL does this button belong to? The prompt puts the URL in a <code>
+// block; the state's remembered answer is the fallback for prompts sent
+// before this version. Payload is parsed by hand because the URL has to be
+// read out of an escaped HTML string, not a query parameter.
+function askedUrlFromMessage(callbackQuery) {
+  const text = callbackQuery && callbackQuery.message ? callbackQuery.message.text : '';
+  if (text) {
+    const match = text.match(/<code>([\s\S]*?)<\/code>/);
+    if (match) {
+      let url = match[1].trim();
+      url = url.replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+      return url;
+    }
   }
+  return null;
+}
 
-  const sent = await sendMessage(message, replyMarkup);
-  if (!sent) {
-    console.error('Failed to send Telegram message after retries');
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// --- telegram helpers -----------------------------------------------------
+
+const TG_API = 'https://api.telegram.org/bot';
+
+async function tg(method, body) {
+  const res = await fetch(TG_API + TELEGRAM_BOT_TOKEN + '/' + method, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+function pathQueries(url) {
+  try {
+    const u = new URL(url);
+    const p = u.pathname.split('/').filter(Boolean);
+    let q = p[p.length - 1] || u.hostname;
+    if (u.pathname === '/' || p.length === 0) q = 'Homepage';
+    if (u.search) q += (q === 'Homepage' ? '' : '?') + u.search.replace(/^\?/, '');
+    return q;
+  } catch {
+    return String(url);
+  }
+}
+
+// --- main -----------------------------------------------------------------
+
+async function main() {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
+    console.error('[bot] TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required');
     process.exit(1);
   }
-  // Recorded only after a successful send, so a failed run retries later
-  // the same morning instead of staying silent until tomorrow.
-  state.lastSentDate = today.date;
+  if (!GSC_SERVICE_ACCOUNT_JSON) {
+    console.error('[bot] GSC_SERVICE_ACCOUNT_JSON is not configured - running without inspection');
+  }
+
+  const state = loadState();
+
+  const today = formatDate(new Date());
+  const firstRun = !fs.existsSync(STATE_PATH);
+  if (firstRun) seedFromSitemap(state);
+
+  const gsc = await createGsc();
+
+  // Presses first, then the day's prompt: a URL closed this morning must not
+  // be asked for again today.
+  let offset = Number(state.lastUpdateId || 0);
+  let handledAPress = false;
+
+  if (gsc) {
+    for (let poll = 0; poll < 3; poll++) {
+      const data = await tg('getUpdates', { offset, timeout: 0, allowed_updates: ['callback_query'] });
+      const updates = (data && data.ok && data.result) || [];
+      if (updates.length === 0) break;
+
+      for (const update of updates) {
+        offset = Number(update.update_id) + 1;
+        if (!update.callback_query) continue;
+
+        const cb = update.callback_query;
+        const answer = String(cb.data || '');
+        const url = askedUrlFromMessage(cb) || state.askedUrl || null;
+        if (!url) {
+          console.error('[press] cannot resolve which URL the button belongs to; ignoring');
+          continue;
+        }
+        const entry = state.pending.find(e => e.url === url);
+        if (!entry) {
+          await tg('answerCallbackQuery', {
+            callback_query_id: cb.id,
+            text: 'URL уже снят с очереди.',
+          });
+          continue;
+        }
+
+        if (answer === 'done') {
+          // Confirm to the requester immediately, then the next prompt is
+          // for the next URL.
+          state.pending = state.pending.filter(e => e.url !== entry.url);
+          handledAPress = true;
+          state.askedUrl = null;
+          await tg('answerCallbackQuery', {
+            callback_query_id: cb.id,
+            text: '✅ Готово: ' + entry.url,
+          });
+          console.log('[press] done: ' + entry.url);
+        } else if (answer === 'quota') {
+          if (!entry.parked) {
+            entry.quotaCount += 1;
+            if (entry.quotaCount >= PARK_AFTER_QUOTA) {
+              // Three refusals in a row: the property has no quota for this
+              // URL now. Park it, keep it in the queue, and reopen only if
+              // Google itself moves it to "Crawled - currently not indexed".
+              entry.parked = true;
+              entry.parkedCoverage = entry.lastCoverage || null;
+              entry.quotaCount = PARK_AFTER_QUOTA;
+              state.askedUrl = null;
+              await tg('answerCallbackQuery', {
+                callback_query_id: cb.id,
+                text: '🅿️ Ок, запрос не повторяется: ' + entry.url
+                  + '\nВернусь, когда Google сменит состояние.',
+              });
+              console.log('[press] parked after ' + PARK_AFTER_QUOTA + ' refusals: ' + entry.url);
+            } else {
+              await tg('answerCallbackQuery', {
+                callback_query_id: cb.id,
+                text: 'Понял: ' + entry.url
+                  + '\nПопыток без успеха: ' + entry.quotaCount + '/' + PARK_AFTER_QUOTA,
+              });
+              console.log('[press] quota refusal ' + entry.quotaCount + '/' + PARK_AFTER_QUOTA + ': ' + entry.url);
+            }
+          }
+        } else {
+          await tg('answerCallbackQuery', { callback_query_id: cb.id });
+          console.warn('[press] unknown callback_data: ' + answer);
+        }
+        // Buttons are single-use: remove the keyboard so a second press on a
+        // stale prompt cannot act twice, but keep the message as evidence.
+        if (cb.message && cb.message.message_id) {
+          await tg('editMessageReplyMarkup', {
+            chat_id: TELEGRAM_CHAT_ID,
+            message_id: cb.message.message_id,
+            reply_markup: { inline_keyboard: [] },
+          }).catch(() => {});
+        }
+      }
+      if (updates.length < 100) break;
+    }
+  }
+
+  // Save the offset immediately: if anything below fails, tomorrow's run must
+  // not re-read today's presses and act on them twice.
+  state.lastUpdateId = offset;
+  let inspection = { resumedNote: '', silent: false };
+
+  if (gsc) {
+    inspection = await filterIndexedUrls(state, gsc);
+    if (inspection.resumedNote) handledAPress = true;
+  }
+
+  // If a press was handled, or Google changed something, send an immediate
+  // acknowledgement instead of waiting for the morning gate.
+  if (handledAPress && inspection.resumedNote) {
+    const ack = await tg('sendMessage', {
+      chat_id: TELEGRAM_CHAT_ID,
+      text: inspection.resumedNote,
+      parse_mode: 'HTML',
+    });
+    if (ack && ack.ok) console.log('[bot] resume notice sent');
+    saveState(state);
+    return;
+  }
+
+  // ---- day gate ----------------------------------------------------------
+  const alreadySentToday = state.lastSentDate === today;
+
+  if (alreadySentToday) {
+    console.log('[gate] already sent today - no prompt');
+    saveState(state);
+    return;
+  }
+
+  // Events that happened during inspection must be reported even when the
+  // day gate would otherwise stay silent.
+  if (inspection.silent && !inspection.resumedNote) {
+    console.log('[queue] nothing to ask - silent');
+    saveState(state);
+    return;
+  }
+
+  const due = state.pending.find(entry => {
+    if (entry.parked) return false;
+    if (!entry.lastAsked) return true;
+    const days = daysBetween(new Date(entry.lastAsked), new Date());
+    return days >= ASK_EVERY_N_DAYS;
+  });
+
+  if (!due) {
+    // No prompt is due for any URL. The queue may hold parked and not-yet-due
+    // entries; either way today's job is already done by the inspection
+    // above. This is the state the "All pages indexed" message used to lie about.
+    console.log('[queue] no URL is due today - silent');
+    saveState(state);
+    return;
+  }
+
+  // Morning window: prompts go out early enough that the founder sees them
+  // before his working day, not at 23:00 when nothing can be done.
+  const hour = new Date().getUTCHours();
+  if (hour < ASK_WINDOW.startH || hour >= ASK_WINDOW.endH) {
+    console.log('[queue] outside the morning window (' + hour + ' UTC) - no prompt');
+    saveState(state);
+    return;
+  }
+
+  const gscLink = 'https://search.google.com/search-console/performance/search-analytics?'
+    + 'resource_id=' + encodeURIComponent(SITE_URL) + '&page=' + encodeURIComponent(due.url);
+  const name = pathQueries(due.url);
+  let message = '🔔 <b>Запрос индексирования</b>\n\n'
+    + '<b>' + escapeHtml(name) + '</b>\n'
+    + '<code>' + escapeHtml(due.url) + '</code>\n\n'
+    + 'Откройте Search Console, вставьте URL, нажмите «Request indexing».\n'
+    + 'Что ответил Google?';
+  if (inspection.resumedNote) message += '\n' + inspection.resumedNote;
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: '✅ Запросил', callback_data: 'done' },
+        { text: '⚠️ Квота', callback_data: 'quota' },
+      ],
+    ],
+  };
+
+  const sent = await tg('sendMessage', {
+    chat_id: TELEGRAM_CHAT_ID,
+    text: message,
+    parse_mode: 'HTML',
+    reply_markup: replyMarkup,
+  });
+
+  if (sent && sent.ok) {
+    state.askedUrl = due.url;
+    state.lastSentDate = today;
+    due.lastAsked = today;
+    console.log('[bot] prompt sent for: ' + due.url);
+  } else {
+    console.error('[bot] sendMessage failed: ' + JSON.stringify(sent));
+  }
   saveState(state);
-  console.log('Telegram message sent, message_id=' + sent.result.message_id);
 }
 
 main().catch(err => {
-  console.error('Failed to send Telegram message:', err);
+  console.error('[fatal] ' + (err && err.stack ? err.stack : err));
   process.exit(1);
 });
