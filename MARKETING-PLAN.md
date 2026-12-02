@@ -12,7 +12,7 @@
 
 | Канал | Что опубликовано (содержание) | Дата | Ссылка | Статус | Следующий шаг |
 | --- | --- | --- | --- | --- | --- |
-| **dev.to** | Статья: *Comparing JSON Files: Practical Diffing Strategies for Developers* | 2026-11-04 | https://dev.to/saint_moore/comparing-json-files-practical-diffing-strategies-for-developers-2ndb | ✅ Опубликовано. Dofollow-ссылка (SEO-PLAN §7) | Вторая статья готова и **не** опубликована: `marketing/devto-post.md` (`published: false`). Решение основателя: публиковать или переписать |
+| **dev.to** | Статья: *Comparing JSON Files: Practical Diffing Strategies for Developers* | 2026-11-04 | https://dev.to/saint_moore/comparing-json-files-practical-diffing-strategies-for-developers-2ndb | ✅ Опубликовано. Dofollow-ссылка (SEO-PLAN §7) | Вторая статья готова и **не** опубликована: `marketing/devto-post-2.md` (`published: false`). Решение основателя: публиковать или переписать |
 | **Product Hunt** | Листинг продукта; статус «поддержка листинга» + Changelog | листинг с 2026-08-20, обновление 2026-11-04 (коммит d854deb) | https://www.producthunt.com/products/localjson | 🔄 Активен по записи основателя. URL **не верифицирован мной** (PH блокирует автоматическую проверку) | Основателю открыть листинг и сверить URL/описание; зафиксировать число upvotes в §8 SEO-PLAN |
 | **Hacker News** | — | — | — | ❌ Отменён 2026-11-03: Show HN временно ограничен для новых аккаунтов, риск теневого бана (DECISIONS 2026-11-03) | Вернуться к вопросу после прогрева аккаунта: написать модераторам (hn@ycombinator.com) — путь официально описан в DECISIONS |
 | **Reddit** | — | — | — | ❌ Исключён 2026-10-26: аккаунт не прогрет (DECISIONS 2026-10-26) | Не планировать до прогрева аккаунта |

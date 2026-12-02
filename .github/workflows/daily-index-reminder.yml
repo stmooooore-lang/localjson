@@ -27,13 +27,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history for the rebase at the bottom: the default shallow
           # clone cannot rebase onto commits pushed after checkout, and this
           # repo's bot pushes to main every run.
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          # v5+ defaults persist-credentials to false; this job pushes
+          # queue state back to main
+          persist-credentials: true
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Run pick-url script

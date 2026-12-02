@@ -67,7 +67,7 @@ Present:
 - h1: Implicit in logo (LocalJSON + Privacy-First B2B JSON Data Mapper)
 - Canonical: None (relies on Vercel default)
 - Favicon: Base64 PNG inlined
-- GA4: G-ZV5DKDT69T
+- GA4 (только веб): G-ZV5DKDT69T — офлайн-комплекты Pro не содержат аналитики (см. §12)
 - Google Site Verification: Present
 
 Missing / Weak:
@@ -180,3 +180,16 @@ Do NOT:
 - Add server-side code, DB
 - Change monetization without explicit decision
 - Remove ?auth=success (Lava.top requirement, repo connected)
+
+## 12. Телеметрия: веб и офлайн-комплект (2026-11-29, применено 2026-12-01)
+
+| | Веб-версия | Офлайн-комплект Pro |
+| --- | --- | --- |
+| GA4 (`G-ZV5DKDT69T`) | есть | **нет** |
+| Сетевые запросы при открытии | GA4 + self-references | **ни одного** |
+| Третья сторона по действию пользователя | — | форма поддержки в документации (Formspree), только по отправке формы |
+| Кто проверяет | — | покупатель: DevTools → Network пусто |
+
+Сборка офлайн-комплектов: `node bin/make-offline-packages.mjs` — снимает GA4,
+пересобирает `localjson.zip` и `localjson-es.zip`, падает с exit 1, если
+остаётся след аналитики или автоматический сетевой вызов.

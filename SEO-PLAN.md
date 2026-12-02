@@ -111,7 +111,7 @@ Google не участвует в IndexNow, поэтому остаётся ру
   - "Comparing JSON Files" → https://localjson-black.vercel.app/blog/compare-json-files/
 - **Тип ссылки:** dofollow (dev.to передает SEO-вес)
 - **Ожидаемый эффект:** реферальный трафик, улучшение позиций по "json diff", "compare json files", "structural json comparison"
-- **Мониторинг:** GA4 (Traffic acquisition → Referral → dev.to), GSC (покрытие/позиции целевых запросов)
+- **Мониторинг:** Vercel Analytics (реферальные источники: dev.to, IH, каталоги), GSC (покрытие/позиции целевых запросов по Google), Bing Webmaster API `GetQueryStats` (Bing/DDG/Yahoo). GA4 как инструмент KPI не используется.
 
 ### План накопления бэклинков
 

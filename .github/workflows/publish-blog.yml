@@ -5,19 +5,42 @@ on:
   schedule:
     - cron: '0 9 * * 1'
 
+# Generated articles are committed to main, so two runs at once would both
+# generate a draft from the same plan.json and fight over the commit. Serialize.
+concurrency:
+  group: publish-blog
+  cancel-in-progress: false
+
 jobs:
   generate:
     runs-on: ubuntu-latest
+    # This job has never once completed on schedule in 17 runs; a hung step
+    # must not block the queue for six hours until GitHub's own timeout.
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          # Full history for the rebase at the bottom: the default shallow
+          # clone cannot rebase onto commits pushed after checkout, and this
+          # workflow pushes to main on every successful run.
+          fetch-depth: 0
+          # v5+ defaults persist-credentials to false; this job pushes back to main
+          persist-credentials: true
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Install dependencies
         run: |
-          npm ci
+          set -e
+          for attempt in 1 2 3; do
+            echo "npm ci attempt $attempt"
+            npm ci && break
+            npm ci --prefer-offline || true
+            sleep $((attempt * 15))
+            [ "$attempt" = "3" ] && exit 1
+          done
           npx playwright install --with-deps chromium
       - name: Generate Article Draft
         run: node bin/generate-article.mjs
@@ -29,10 +52,30 @@ jobs:
         run: node scripts/submit-indexnow.mjs
       - name: Validate
         run: node acceptance/blog-check.mjs
-      - name: Commit and Push
+      - name: Persist generated article and state (with retry + rebase on conflict)
         run: |
           git config --global user.name 'LocalJSON Bot'
           git config --global user.email 'bot@localjson.dev'
-          git add -A
-          git commit -m "bot: auto-publish new blog article" || echo "No changes"
-          git push
+
+          for attempt in 1 2 3; do
+            # A half-finished rebase leaves unmerged files, and the next
+            # `git commit` would fail on an inconsistent index.
+            git rebase --abort 2>/dev/null || true
+            git add -A
+            if git diff --cached --quiet; then
+              echo "No changes to commit"
+              exit 0
+            fi
+            git commit -m "blog: publish $(date +%Y-%m-%d) draft"
+
+            if git pull --rebase origin main && git push; then
+              echo "Push succeeded on attempt $attempt"
+              exit 0
+            else
+              echo "Push failed (attempt $attempt), retrying..."
+              sleep 5
+            fi
+          done
+
+          echo "All push attempts failed"
+          exit 1
