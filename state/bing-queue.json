@@ -38,5 +38,8 @@
     }
   ],
   "lastQuestionDate": "",
-  "answeredUrl": null
+  "answeredUrl": null,
+  "confirmed": [
+    "https://localjson-black.vercel.app/blog/compare-json-files/"
+  ]
 }
