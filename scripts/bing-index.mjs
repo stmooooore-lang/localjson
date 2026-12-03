@@ -53,7 +53,7 @@ function loadState() {
   try {
     raw = fs.readFileSync(STATE_PATH, 'utf8');
   } catch {
-    return { pending: [], lastQuestionDate: '', answeredUrl: null };
+    return { pending: [], confirmed: [], lastQuestionDate: '', answeredUrl: null };
   }
   let state;
   try {
@@ -67,10 +67,14 @@ function loadState() {
       // exactly how a bot becomes spam.
       lastQuestionDate: salvaged ? salvaged[1] : '',
       answeredUrl: null,
+      confirmed: [],
     };
   }
   if (!Array.isArray(state.pending)) state.pending = [];
   state.pending = state.pending.map(e => normaliseEntry(e, todayIso()));
+  // Pages Bing already reports impressions for are remembered here, so the
+  // top-up does not re-add them every run and the founder is not told twice.
+  if (!Array.isArray(state.confirmed)) state.confirmed = [];
   return state;
 }
 
@@ -184,14 +188,17 @@ function askedUrlFromMessage(callbackQuery) {
 
 // A first run with no state file is useless unless the queue knows what the
 // site contains: seed it from the live sitemap, then let quota decide.
-function seedFromSitemap(state) {
+function topUpFromSitemap(state) {
   const existing = new Set(state.pending.map(e => e.url));
+  let added = 0;
   for (const url of readSitemapUrls()) {
-    if (!existing.has(url)) {
+    const confirmed = (state.confirmed || []).includes(url);
+    if (!existing.has(url) && !confirmed) {
       state.pending.push(normaliseEntry({ url, submittedAt: null, askedAt: null, lastImpressions: 0 }));
+      added++;
     }
   }
-  return state;
+  return added;
 }
 
 // --- main ------------------------------------------------------------------
@@ -211,12 +218,14 @@ async function main() {
     chatId: process.env.TELEGRAM_CHAT_ID,
   });
 
-  const firstRun = !fs.existsSync(STATE_PATH);
   const state = loadState();
-  if (firstRun) {
-    seedFromSitemap(state);
-    console.log('[bing] first run: seeded ' + state.pending.length + ' URL(s) from the sitemap');
-  }
+  // Top-up every run, not only on a first run: a URL added to the sitemap later
+  // (a new blog post) must reach the queue without anybody remembering to
+  // re-seed it by deleting the state file.
+  const added = topUpFromSitemap(state);
+  console.log(added > 0
+    ? '[bing] queue top-up: ' + added + ' new URL(s) from the sitemap'
+    : '[bing] queue already covers every sitemap URL');
   const today = todayIso();
 
   // --- 1. button presses ---------------------------------------------------
@@ -281,6 +290,7 @@ async function main() {
 
   // --- 3. auto-confirm by impressions -------------------------------------
   let submittedNow = 0;
+  const confirmedNow = [];
   for (const entry of state.pending) {
     const impressions = await impressionsOf(entry.url);
     if (impressions === null) {
@@ -291,10 +301,23 @@ async function main() {
     if (impressions > 0) {
       console.log('[bing] INDEXED by impressions: ' + entry.url + ' (' + impressions + ')');
       entry._indexed = true;
+      confirmedNow.push({ url: entry.url, impressions });
     }
   }
-  state.pending = state.pending.filter(e => !e._indexed);
-  saveState(state);
+  if (confirmedNow.length) {
+    state.pending = state.pending.filter(e => !e._indexed);
+    // Remembered, so the top-up above does not add them back tomorrow.
+    state.confirmed = (state.confirmed || []).concat(confirmedNow.map(c => c.url));
+    saveState(state);
+    // Silent otherwise: this is how a page leaves the queue, and the founder
+    // needs to know it happened at all.
+    const note = '📌 <b>Bing уже индексирует — снял с очереди:</b>\n'
+      + confirmedNow.map(c => '• <code>' + escapeHtml(c.url) + '</code> — ' + c.impressions + ' показ(ов)').join('\n');
+    const sent = await tg.sendMessage(note);
+    console.log(sent && sent.ok
+      ? '[bing] reported ' + confirmedNow.length + ' confirmed page(s) to the founder'
+      : '[bing] could not report confirmed page(s) to Telegram');
+  }
 
   // --- 4. submit within quota ---------------------------------------------
   for (let i = 0; i < state.pending.length && left > 0; i++) {
