@@ -238,20 +238,3 @@ it was. Cloning into a new repo means copying `docs/roles/` and switching the
 option on: no rewrite, no second mechanism.
 
 Mechanism: the built-in dsh subagent, see the dsh docs in deepseek-harness.
-Both roles are **dsh subagents with a clean context**, run through the harness's
-built-in subagent mechanism (native — see the dsh docs in deepseek-harness:
-`subagent`, `list_subagent_models`, `subagent-control`, `subagent-report`). A
-call is NOT a role switch inside the same chat: the subagent gets a fresh
-context, otherwise the review has no independence. The prompt for each role is
-its file in `docs/roles/` — `critic.md` for a brief, `expert.md` for a result.
-These are review roles (a brief before work, a result after acceptance); any
-"expert" already named in this file for another purpose is a different thing.
-
-- **Before** work starts on a task — call the **critic** with the brief.
-- **After** acceptance has passed — call the **expert** with the report, the
-  diff and the acceptance output.
-- Both are subagents with a clean context, never a role switch in the same chat
-  (without that there is no independence).
-- The decision on the intent and on acceptance stays with the founder.
-
-Mechanism: the built-in dsh subagent, see the dsh docs in deepseek-harness.
