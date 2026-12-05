@@ -178,6 +178,21 @@ const check = (name, cond, detail) => {
     JSON.stringify({ confirmed: out.confirmed }).slice(0, 200));
 }
 
+// ---- L: "Индексирована" is remembered, so the top-up does not re-ask -------
+{
+  const out = run({
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    updates: [press('yes', A)],
+  });
+  const re = run({
+    state: { pending: [], confirmed: out.confirmed, lastQuestionDate: daysAgo(1), answeredUrl: null },
+  });
+  check('L1 "Индексирована" keeps the page out of the queue and out of the next run',
+    !out.pending.some(e => e.url === A) && out.confirmed.includes(A)
+      && !re.pending.some(e => e.url === A) && re.sent.length === 0,
+    JSON.stringify({ confirmed: out.confirmed, n: re.pending.length }).slice(0, 300));
+}
+
 const failed = results.filter(r => !r.pass);
 console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');
 process.exit(failed.length ? 1 : 0);

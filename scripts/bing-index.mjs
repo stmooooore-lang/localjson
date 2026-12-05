@@ -252,6 +252,12 @@ async function main() {
 
       if (answer === 'yes') {
         state.pending = state.pending.filter(e => e.url !== url);
+        // The founder's confirmation is evidence like any other: without this
+        // the top-up above re-adds the page on the very next run and the
+        // question comes back.
+        if (!(state.confirmed || []).includes(url)) {
+          state.confirmed = (state.confirmed || []).concat(url);
+        }
         await tg.answerCallbackQuery(cb.id, '✅ Снято с очереди: ' + url);
         console.log('[press] founder confirms indexed: ' + url);
       } else if (answer === 'no') {
