@@ -42,6 +42,14 @@ const ASK_EVERY_DAYS = Number(process.env.BING_ASK_EVERY_DAYS || '3');
 const GIVE_UP_AFTER_ATTEMPTS = Number(process.env.BING_GIVE_UP_AFTER_ATTEMPTS || '3');
 const GIVE_UP_REST_DAYS = Number(process.env.BING_GIVE_UP_REST_DAYS || '30');
 
+// One weekly proof-of-life report instead of a message per action. Set
+// BING_DIGEST_EVERY_DAYS=0 to turn it off; the bot then only writes when
+// something is confirmed or genuinely stuck.
+// Number('0') is falsy, so a plain || would turn "off" back into 7.
+const DIGEST_EVERY_DAYS = process.env.BING_DIGEST_EVERY_DAYS === undefined
+  ? 7
+  : Number(process.env.BING_DIGEST_EVERY_DAYS);
+
 // A 03:00 question about Bing cannot be acted on; it is noise. Surveys go out
 // in the founder's morning, like the GSC prompt. Events (a page confirmed by
 // impressions) are not surveys and still go out immediately.
@@ -260,6 +268,10 @@ async function main() {
     : '[bing] queue already covers every sitemap URL');
   const today = todayIso();
 
+  // The digest is due on its own schedule, so it is decided before anything
+  // else: this way an early return below cannot swallow a week of silence.
+  await sendDigestIfDue(state, tg, today);
+
   // --- 1. button presses ---------------------------------------------------
   for (let poll = 0; poll < 3; poll++) {
     const data = await tg.getUpdates(Number(state.lastUpdateId || 0));
@@ -423,44 +435,60 @@ async function main() {
   due.submittedAt = null; // resubmitted on the next run, the quota allows it
 
   const name = path.basename(new URL(due.url).pathname);
-  let message;
-  if (attempts >= GIVE_UP_AFTER_ATTEMPTS) {
+  const waited = attempts >= GIVE_UP_AFTER_ATTEMPTS;
+  if (waited) {
     due.attempts = 0;
     due.sleepUntil = addDays(today, GIVE_UP_REST_DAYS);
-    message = '📤 <b>Bing не показывает страницу</b>\n\n'
+    // A routine "I resubmitted, attempt 1" is not something the founder can
+    // act on, so it stays a log line. Only two things are worth his inbox:
+    // a result (impressions > 0, above) and a problem - this one, where three
+    // attempts happened and nothing showed up.
+    const message = '📤 <b>Bing не показывает страницу</b>\n\n'
       + '<b>' + escapeHtml(name) + '</b>\n'
       + '<code>' + escapeHtml(due.url) + '</code>\n'
       + '<a href="' + escapeHtml(due.url) + '">Открыть страницу</a>\n\n'
       + 'Показов в Bing: 0 после ' + attempts + ' попыток с ' + wasSubmittedAt + '.\n'
-      + 'Убрал в дальний ящик до ' + due.sleepUntil + ' — вернусь сам, когда Bing успеет переобработать сайт.';
-  } else {
-    message = '📤 <b>Переотправляю в Bing</b>\n\n'
-      + '<b>' + escapeHtml(name) + '</b>\n'
-      + '<code>' + escapeHtml(due.url) + '</code>\n'
-      + '<a href="' + escapeHtml(due.url) + '">Открыть страницу</a>\n\n'
-      + 'Отправлена ' + wasSubmittedAt + ', показов 0. Переотправлю на следующем прогоне, попытка ' + attempts + '.\n\n'
-      + 'Ничего делать не нужно.\n'
-      + 'Если всё же посмотрели сами:\n'
-      + '«Индексирована» — страница в поиске Bing, снимаю с наблюдения\n'
-      + '«Нет» — переотправлю прямо сейчас';
-  }
-
-  const sent = await tg.sendMessage(message, {
-    inline_keyboard: [
-      [
-        { text: 'Индексирована', callback_data: 'yes' },
-        { text: 'Нет', callback_data: 'no' },
+      + 'Убрал в дальний ящик до ' + due.sleepUntil + ' — вернусь сам.\n'
+      + 'Посмотрите глазами, если хотите: кнопками это чиниться не будет.';
+    const sent = await tg.sendMessage(message, {
+      inline_keyboard: [
+        [
+          { text: 'Индексирована', callback_data: 'yes' },
+          { text: 'Нет', callback_data: 'no' },
+        ],
       ],
-    ],
-  });
-
-  if (sent && sent.ok) {
-    state.lastQuestionDate = today;
-    console.log('[bing] resubmission reported for ' + due.url + ' (attempt ' + attempts + ')');
+    });
+    if (sent && sent.ok) {
+      state.lastQuestionDate = today;
+      console.log('[bing] resting ' + due.url + ' until ' + due.sleepUntil);
+    } else {
+      console.error('[bing] sendMessage failed');
+    }
   } else {
-    console.error('[bing] sendMessage failed');
+    console.log('[bing] resubmitted ' + due.url + ' (attempt ' + attempts + ') - log only, nothing for the founder to do');
   }
   saveState(state);
+}
+
+// --- weekly digest: the only proof of life the founder gets ------------------
+async function sendDigestIfDue(state, tg, today) {
+  if (DIGEST_EVERY_DAYS <= 0) return; // off: only events reach the founder
+  if (state.lastDigestDate === today) return;
+  if (daysBetweenISO(state.lastDigestDate || '1970-01-01', today) < DIGEST_EVERY_DAYS) return;
+  const waiting = state.pending.filter(e => !e.sleepUntil && e.submittedAt !== null).length;
+  const resting = state.pending.filter(e => e.sleepUntil).length;
+  const confirmed = (state.confirmed || []).length;
+  if (waiting + resting + confirmed === 0) return;
+  const message = '📊 <b>Bing за ' + DIGEST_EVERY_DAYS + ' дней</b>\n\n'
+    + 'Снято как индексируемые: ' + confirmed + '\n'
+    + 'Ожидают показов: ' + waiting + '\n'
+    + 'В дальнем ящике: ' + resting + '\n\n'
+    + 'Действий не требуется — это отчёт, а не вопрос.';
+  const sent = await tg.sendMessage(message);
+  if (sent && sent.ok) {
+    state.lastDigestDate = today;
+    console.log('[bing] weekly digest sent');
+  }
 }
 
 main().catch(err => {

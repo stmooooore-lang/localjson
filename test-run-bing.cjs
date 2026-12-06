@@ -52,18 +52,17 @@ const check = (name, cond, detail) => {
   // The three answers live in the inline keyboard, not in the message text.
   const buttons = (out.markups[0] && out.markups[0].inline_keyboard[0] || []).map(b => b.text);
   const asked = out.pending.find(e => e.askedAt === today);
-  check('B1 a due page is resubmitted and reported, with two optional buttons',
-    out.sent.length === 1 && asked && asked.url === A && out.lastQuestionDate === today
+  check('B1 a due page is resubmitted silently: the founder has nothing to do',
+    out.sent.length === 0 && asked && asked.url === A
       && asked.submittedAt === null && asked.attempts === 1
-      && buttons.length === 2 && buttons[0] === 'Индексирована' && buttons[1] === 'Нет'
-      && out.sent[0].includes('Переотправляю в Bing') && out.sent[0].includes('Ничего делать не нужно'),
-    JSON.stringify({ sent: out.sent.length, buttons, asked }).slice(0, 400));
+      && out.pending.some(e => e.submittedAt === today), // the others are still unsent fresh URLs
+    JSON.stringify({ sent: out.sent.length, asked }).slice(0, 400));
 }
 
 // ---- C: "No" answer reopens the URL for resubmission ----------------------
 {
   const out = run({
-    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: today, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: today, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
     updates: [press('no', A)],
   });
   // "Нет" means "I checked, it is not there": the URL is reopened AND
@@ -146,7 +145,7 @@ const check = (name, cond, detail) => {
 // ---- I: top-up on a run that is not the first ------------------------------
 {
   const out = run({
-    state: { pending: [{ url: B, submittedAt: daysAgo(2), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: B, submittedAt: daysAgo(2), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
   const urls = new Set(out.pending.map(e => e.url));
   check('I1 a later run tops the queue up from the sitemap',
@@ -158,11 +157,11 @@ const check = (name, cond, detail) => {
 // ---- J: a confirmed page is not re-added and not reported twice ------------
 {
   const first = run({
-    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
     impressions: { [A]: 9 },
   });
   const again = run({
-    state: { pending: [{ url: B, submittedAt: daysAgo(1), askedAt: null, lastImpressions: 0 }], confirmed: first.confirmed, lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: B, submittedAt: daysAgo(1), askedAt: null, lastImpressions: 0 }], confirmed: first.confirmed, lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
   const reAdded = again.pending.some(e => e.url === A);
   const reReported = again.sent.some(t => t.includes('уже индексирует'));
@@ -184,11 +183,11 @@ const check = (name, cond, detail) => {
 // ---- L: "Индексирована" is remembered, so the top-up does not re-ask -------
 {
   const out = run({
-    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
     updates: [press('yes', A)],
   });
   const re = run({
-    state: { pending: [], confirmed: out.confirmed, lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [], confirmed: out.confirmed, lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
   check('L1 "Индексирована" keeps the page out of the queue and out of the next run',
     !out.pending.some(e => e.url === A) && out.confirmed.includes(A)
@@ -200,7 +199,7 @@ const check = (name, cond, detail) => {
 {
   const out = run({
     askWindow: [5, 10], hour: 3,
-    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
   check('M1 03:00 UTC holds the survey: nothing sent, nothing consumed',
     out.sent.length === 0 && out.pending.some(e => e.url === A && e.askedAt === null),
@@ -209,35 +208,63 @@ const check = (name, cond, detail) => {
 {
   const out = run({
     askWindow: [5, 10], hour: 7,
-    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
-  check('M2 inside the window the page is resubmitted and reported',
-    out.sent.length === 1 && out.pending.some(e => e.url === A && e.askedAt === today)
-      && out.sent[0].includes('Переотправляю в Bing')
-      && out.sent[0].includes('Если всё же посмотрели сами'),
+  check('M2 inside the window the page is still resubmitted silently',
+    out.sent.length === 0 && out.pending.some(e => e.url === A && e.askedAt === today && e.submittedAt === null),
     JSON.stringify({ sent: out.sent.length }).slice(0, 200));
 }
 
 // ---- N: after N fruitless cycles the page rests, then comes back -----------
 {
   const second = run({
-    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: daysAgo(3), lastImpressions: 0, attempts: 2 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: daysAgo(3), lastImpressions: 0, attempts: 2 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
   const rested = second.pending.find(e => e.url === A);
-  check('N1 the third fruitless cycle puts the page to rest for a month',
+  check('N1 the third fruitless cycle rests the page and is the only thing sent',
     rested.attempts === 0 && rested.submittedAt === null && rested.sleepUntil === addDays(today, 30)
-      && second.sent.some(t => t.includes('Bing не показывает страницу')),
-    JSON.stringify({ sleepUntil: rested.sleepUntil }).slice(0, 200));
+      && second.sent.length === 1 && second.sent[0].includes('Bing не показывает страницу')
+      && second.sent[0].includes('кнопками это чиниться не будет'),
+    JSON.stringify({ sleepUntil: rested.sleepUntil, sent: second.sent.length }).slice(0, 200));
 }
 {
   const out = run({
-    state: { pending: [{ url: A, submittedAt: daysAgo(9), askedAt: daysAgo(3), lastImpressions: 0, attempts: 0, sleepUntil: addDays(today, -1) }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+    state: { pending: [{ url: A, submittedAt: daysAgo(9), askedAt: daysAgo(3), lastImpressions: 0, attempts: 0, sleepUntil: addDays(today, -1) }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: today },
   });
   const back = out.pending.find(e => e.url === A);
-  check('N2 the rest is over: the page is resubmitted and the counter restarts',
-    back.attempts === 1 && back.sleepUntil === null
-      && out.sent.some(t => t.includes('Переотправляю в Bing')),
+  check('N2 the rest is over: the page is resubmitted silently and the counter restarts',
+    back.attempts === 1 && back.sleepUntil === null && out.sent.length === 0,
     JSON.stringify(back).slice(0, 250));
+}
+
+// ---- O: the weekly digest is the only routine message ---------------------
+{
+  const out = run({
+    digestDays: 7,
+    state: { pending: [{ url: A, submittedAt: daysAgo(2), askedAt: null, lastImpressions: 0 }], confirmed: [B], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: daysAgo(7) },
+  });
+  check('O1 a week later one digest arrives, with a proof-of-life count',
+    out.sent.length === 1 && out.sent[0].includes('Bing за 7 дней')
+      && out.sent[0].includes('Снято как индексируемые: 1')
+      && out.sent[0].includes('Ожидают показов: 1')
+      && out.sent[0].includes('Действий не требуется'),
+    JSON.stringify({ sent: out.sent.length }).slice(0, 250));
+}
+{
+  const out = run({
+    digestDays: 7,
+    state: { pending: [{ url: A, submittedAt: daysAgo(2), askedAt: null, lastImpressions: 0 }], confirmed: [B], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: daysAgo(2) },
+  });
+  check('O2 no digest again so soon',
+    out.sent.length === 0, JSON.stringify({ sent: out.sent.length }).slice(0, 150));
+}
+{
+  const out = run({
+    digestDays: 0,
+    state: { pending: [{ url: A, submittedAt: daysAgo(2), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null, lastDigestDate: daysAgo(30) },
+  });
+  check('O3 digest off means no message at all',
+    out.sent.length === 0, JSON.stringify({ sent: out.sent.length }).slice(0, 150));
 }
 
 const failed = results.filter(r => !r.pass);

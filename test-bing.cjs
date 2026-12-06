@@ -22,6 +22,9 @@ process.env.BING_SITE_URL = 'https://localjson-black.vercel.app/';
 process.env.BING_ASK_WINDOW_START_H = '0';
 process.env.BING_ASK_WINDOW_END_H = '24';
 if (scenario.hour !== undefined) process.env.BING_FAKE_HOUR = String(scenario.hour);
+// Digest off by default: a scenario tests one thing, and an unrelated weekly
+// report would show up as a phantom message in its expectations.
+process.env.BING_DIGEST_EVERY_DAYS = String(scenario.digestDays === undefined ? 0 : scenario.digestDays);
 if (scenario.askWindow) {
   process.env.BING_ASK_WINDOW_START_H = String(scenario.askWindow[0]);
   process.env.BING_ASK_WINDOW_END_H = String(scenario.askWindow[1]);
