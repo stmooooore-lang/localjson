@@ -19,6 +19,13 @@ if (hadState) {
 
 process.env.BING_API_KEY = 'test-key';
 process.env.BING_SITE_URL = 'https://localjson-black.vercel.app/';
+process.env.BING_ASK_WINDOW_START_H = '0';
+process.env.BING_ASK_WINDOW_END_H = '24';
+if (scenario.hour !== undefined) process.env.BING_FAKE_HOUR = String(scenario.hour);
+if (scenario.askWindow) {
+  process.env.BING_ASK_WINDOW_START_H = String(scenario.askWindow[0]);
+  process.env.BING_ASK_WINDOW_END_H = String(scenario.askWindow[1]);
+}
 process.env.TELEGRAM_BOT_TOKEN = 'test-token';
 process.env.TELEGRAM_CHAT_ID = '42';
 process.env.BING_ASK_AFTER_DAYS = String(scenario.askAfterDays || 3);

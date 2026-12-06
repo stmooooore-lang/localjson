@@ -68,6 +68,13 @@ const RESULT_QUOTA_REFUSED_CODES = ['RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED']
 
 const GSC_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
 
+// One click from the prompt straight into GSC's URL inspection with the
+// address already filled in - the founder should never have to paste a URL.
+function inspectLink(url) {
+  return 'https://search.google.com/search-console/url-inspection?'
+    + 'resource_id=' + encodeURIComponent(SITE_URL) + '&url=' + encodeURIComponent(url);
+}
+
 // --- moment helpers -------------------------------------------------------
 
 // Day boundaries are UTC everywhere - parseDate, formatDate and daysBetween
@@ -377,7 +384,8 @@ async function filterIndexedUrls(state, gsc) {
         entry.lastAsked = null;
         resumedNote += '\n🔄 <b>Google изменил состояние:' + escapeHtml(entry.url) + '</b>\n'
           + 'Сейчас: <code>' + escapeHtml(v.coverageState) + '</code>\n'
-          + 'Запрос индексирования снова уместен.';
+          + 'Запрос индексирования снова уместен.\n'
+          + '<a href="' + inspectLink(entry.url) + '">Открыть проверку URL в Search Console</a>';
         console.log('[gsc] unparked: ' + entry.url + ' -> ' + stateLine);
         changed = true;
         continue;
@@ -628,14 +636,12 @@ async function main() {
     return;
   }
 
-  const gscLink = 'https://search.google.com/search-console/performance/search-analytics?'
-    + 'resource_id=' + encodeURIComponent(SITE_URL) + '&page=' + encodeURIComponent(due.url);
   const name = pathQueries(due.url);
   let message = '🔔 <b>Запрос индексирования</b>\n\n'
     + '<b>' + escapeHtml(name) + '</b>\n'
     + '<code>' + escapeHtml(due.url) + '</code>\n\n'
-    + 'Откройте Search Console, вставьте URL, нажмите «Request indexing».\n'
-    + 'Что ответил Google?';
+    + '<a href="' + inspectLink(due.url) + '">Открыть проверку этого URL в Search Console</a>\n\n'
+    + 'Нажмите там «Request indexing» и скажите, что ответил Google.';
   if (inspection.resumedNote) message += '\n' + inspection.resumedNote;
 
   const replyMarkup = {

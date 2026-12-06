@@ -11,9 +11,12 @@
 //   POST SubmitUrlBatch?apikey=..  body {"siteUrl":..,"urlList":[..]}   (urlList!)
 //   GET  GetPageQueryStats?apikey=..&siteUrl=..&page=.. -> {d:[{Impressions,Clicks,Query}]}
 // Impressions > 0 proves a page is indexed. Impressions = 0 proves nothing,
-// which is why the question to the founder exists at all.
+// and a human cannot confirm a negative either, so 0 impressions leads to a
+// resubmission, never to a question: the founder's role is to read a report,
+// the two buttons are optional shortcuts for when he did look himself.
 //
 // Env: BING_API_KEY (secret), BING_SITE_URL, BING_ASK_AFTER_DAYS, BING_ASK_EVERY_DAYS,
+//      BING_GIVE_UP_AFTER_ATTEMPTS, BING_GIVE_UP_REST_DAYS,
 //      TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
 // State: state/bing-queue.json  pending:[{url,submittedAt,lastImpressions,askedAt}]
 
@@ -32,6 +35,27 @@ const BING_API_KEY = process.env.BING_API_KEY;
 const BING_SITE_URL = process.env.BING_SITE_URL || 'https://localjson-black.vercel.app/';
 const ASK_AFTER_DAYS = Number(process.env.BING_ASK_AFTER_DAYS || '3');
 const ASK_EVERY_DAYS = Number(process.env.BING_ASK_EVERY_DAYS || '3');
+
+// After this many resubmission cycles with zero impressions the page is put to
+// rest for a while instead of being resubmitted forever; the rest is stored on
+// the entry as sleepUntil, so the page stays visible in the queue file.
+const GIVE_UP_AFTER_ATTEMPTS = Number(process.env.BING_GIVE_UP_AFTER_ATTEMPTS || '3');
+const GIVE_UP_REST_DAYS = Number(process.env.BING_GIVE_UP_REST_DAYS || '30');
+
+// A 03:00 question about Bing cannot be acted on; it is noise. Surveys go out
+// in the founder's morning, like the GSC prompt. Events (a page confirmed by
+// impressions) are not surveys and still go out immediately.
+// The hour the survey is judged against. Tests can pin it so that "outside
+// the window" is a fact and not a coincidence of when the suite runs.
+function askHour() {
+  const fake = process.env.BING_FAKE_HOUR;
+  return fake ? Number(fake) : new Date().getUTCHours();
+}
+
+const ASK_WINDOW = {
+  startH: Number(process.env.BING_ASK_WINDOW_START_H || '5'),
+  endH: Number(process.env.BING_ASK_WINDOW_END_H || '10'),
+};
 const BATCH_SIZE = 10; // Bing accepts 10 URLs per SubmitUrlBatch call.
 
 // --- state -----------------------------------------------------------------
@@ -45,7 +69,15 @@ function normaliseEntry(entry, today) {
     submittedAt,
     askedAt,
     lastImpressions: Number(entry.lastImpressions) || 0,
+    attempts: Number(entry.attempts) || 0,
+    sleepUntil: entry.sleepUntil ? String(entry.sleepUntil) : null,
   };
+}
+
+function addDays(iso, days) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
 function loadState() {
@@ -355,8 +387,19 @@ async function main() {
     saveState(state);
     return;
   }
+  // A survey respects the morning window; holding one consumes nothing.
+  {
+    const h = askHour();
+    if (h < ASK_WINDOW.startH || h >= ASK_WINDOW.endH) {
+      console.log('[bing] outside the morning window (' + h + ' UTC) - question held for the morning');
+      saveState(state);
+      return;
+    }
+  }
+
   const due = state.pending.find(e => {
-    if (e.submittedAt === null) return false; // never asked about an unsent URL
+    if (e.sleepUntil && e.sleepUntil > today) return false; // resting after give-up
+    if (e.submittedAt === null) return false; // never reported about an unsent URL
     const sinceSubmit = daysBetweenISO(e.submittedAt, today);
     if (sinceSubmit < ASK_AFTER_DAYS) return false;
     if (e.askedAt) return daysBetweenISO(e.askedAt, today) >= ASK_EVERY_DAYS;
@@ -368,26 +411,52 @@ async function main() {
     return;
   }
 
-  const message = '🔍 <b>Проверка индекса Bing</b>\n\n'
-    + '<b>' + escapeHtml(path.basename(new URL(due.url).pathname)) + '</b>\n'
-    + '<code>' + escapeHtml(due.url) + '</code>\n\n'
-    + 'Отправлена ' + due.submittedAt + '. Показов в Bing: ' + due.lastImpressions + '.\n'
-    + 'Есть ли страница в индексе Bing?';
+  // Impressions = 0 cannot be answered by anyone, so the bot does not ask: it
+  // requeues the page for a fresh submission and reports that it did. The two
+  // buttons are for the founder who looked himself; not pressing them is a
+  // perfectly valid answer and nothing is held against the page.
+  const wasSubmittedAt = due.submittedAt;
+  const attempts = due.attempts + 1;
+  due.attempts = attempts;
+  due.askedAt = today;
+  due.sleepUntil = null;
+  due.submittedAt = null; // resubmitted on the next run, the quota allows it
+
+  const name = path.basename(new URL(due.url).pathname);
+  let message;
+  if (attempts >= GIVE_UP_AFTER_ATTEMPTS) {
+    due.attempts = 0;
+    due.sleepUntil = addDays(today, GIVE_UP_REST_DAYS);
+    message = '📤 <b>Bing не показывает страницу</b>\n\n'
+      + '<b>' + escapeHtml(name) + '</b>\n'
+      + '<code>' + escapeHtml(due.url) + '</code>\n'
+      + '<a href="' + escapeHtml(due.url) + '">Открыть страницу</a>\n\n'
+      + 'Показов в Bing: 0 после ' + attempts + ' попыток с ' + wasSubmittedAt + '.\n'
+      + 'Убрал в дальний ящик до ' + due.sleepUntil + ' — вернусь сам, когда Bing успеет переобработать сайт.';
+  } else {
+    message = '📤 <b>Переотправляю в Bing</b>\n\n'
+      + '<b>' + escapeHtml(name) + '</b>\n'
+      + '<code>' + escapeHtml(due.url) + '</code>\n'
+      + '<a href="' + escapeHtml(due.url) + '">Открыть страницу</a>\n\n'
+      + 'Отправлена ' + wasSubmittedAt + ', показов 0. Переотправлю на следующем прогоне, попытка ' + attempts + '.\n\n'
+      + 'Ничего делать не нужно.\n'
+      + 'Если всё же посмотрели сами:\n'
+      + '«Индексирована» — страница в поиске Bing, снимаю с наблюдения\n'
+      + '«Нет» — переотправлю прямо сейчас';
+  }
 
   const sent = await tg.sendMessage(message, {
     inline_keyboard: [
       [
         { text: 'Индексирована', callback_data: 'yes' },
         { text: 'Нет', callback_data: 'no' },
-        { text: 'Позже', callback_data: 'later' },
       ],
     ],
   });
 
   if (sent && sent.ok) {
     state.lastQuestionDate = today;
-    due.askedAt = today;
-    console.log('[bing] question sent for ' + due.url);
+    console.log('[bing] resubmission reported for ' + due.url + ' (attempt ' + attempts + ')');
   } else {
     console.error('[bing] sendMessage failed');
   }

@@ -9,6 +9,7 @@ const A = 'https://localjson-black.vercel.app/blog/compare-json-files/';
 const B = 'https://localjson-black.vercel.app/blog/map-vendor-json/';
 const today = new Date().toISOString().slice(0, 10);
 const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const addDays = (iso, n) => new Date(new Date(iso + 'T00:00:00Z').getTime() + n * 86400000).toISOString().slice(0, 10);
 const STATE = path.join(__dirname, 'state', 'bing-queue.json');
 const AMP = String.fromCharCode(38);
 
@@ -51,10 +52,12 @@ const check = (name, cond, detail) => {
   // The three answers live in the inline keyboard, not in the message text.
   const buttons = (out.markups[0] && out.markups[0].inline_keyboard[0] || []).map(b => b.text);
   const asked = out.pending.find(e => e.askedAt === today);
-  check('B1 the 4-day-old URL is asked once, with three buttons',
+  check('B1 a due page is resubmitted and reported, with two optional buttons',
     out.sent.length === 1 && asked && asked.url === A && out.lastQuestionDate === today
-      && buttons.length === 3 && buttons[0] === 'Индексирована' && buttons[1] === 'Нет' && buttons[2] === 'Позже',
-    JSON.stringify({ sent: out.sent.length, buttons, asked: out.pending.filter(e => e.askedAt === today) }).slice(0, 400));
+      && asked.submittedAt === null && asked.attempts === 1
+      && buttons.length === 2 && buttons[0] === 'Индексирована' && buttons[1] === 'Нет'
+      && out.sent[0].includes('Переотправляю в Bing') && out.sent[0].includes('Ничего делать не нужно'),
+    JSON.stringify({ sent: out.sent.length, buttons, asked }).slice(0, 400));
 }
 
 // ---- C: "No" answer reopens the URL for resubmission ----------------------
@@ -191,6 +194,50 @@ const check = (name, cond, detail) => {
     !out.pending.some(e => e.url === A) && out.confirmed.includes(A)
       && !re.pending.some(e => e.url === A) && re.sent.length === 0,
     JSON.stringify({ confirmed: out.confirmed, n: re.pending.length }).slice(0, 300));
+}
+
+// ---- M: a survey is held outside the window instead of arriving at 03:00 --
+{
+  const out = run({
+    askWindow: [5, 10], hour: 3,
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+  });
+  check('M1 03:00 UTC holds the survey: nothing sent, nothing consumed',
+    out.sent.length === 0 && out.pending.some(e => e.url === A && e.askedAt === null),
+    JSON.stringify(out).slice(0, 300));
+}
+{
+  const out = run({
+    askWindow: [5, 10], hour: 7,
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: null, lastImpressions: 0 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+  });
+  check('M2 inside the window the page is resubmitted and reported',
+    out.sent.length === 1 && out.pending.some(e => e.url === A && e.askedAt === today)
+      && out.sent[0].includes('Переотправляю в Bing')
+      && out.sent[0].includes('Если всё же посмотрели сами'),
+    JSON.stringify({ sent: out.sent.length }).slice(0, 200));
+}
+
+// ---- N: after N fruitless cycles the page rests, then comes back -----------
+{
+  const second = run({
+    state: { pending: [{ url: A, submittedAt: daysAgo(4), askedAt: daysAgo(3), lastImpressions: 0, attempts: 2 }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+  });
+  const rested = second.pending.find(e => e.url === A);
+  check('N1 the third fruitless cycle puts the page to rest for a month',
+    rested.attempts === 0 && rested.submittedAt === null && rested.sleepUntil === addDays(today, 30)
+      && second.sent.some(t => t.includes('Bing не показывает страницу')),
+    JSON.stringify({ sleepUntil: rested.sleepUntil }).slice(0, 200));
+}
+{
+  const out = run({
+    state: { pending: [{ url: A, submittedAt: daysAgo(9), askedAt: daysAgo(3), lastImpressions: 0, attempts: 0, sleepUntil: addDays(today, -1) }], lastQuestionDate: daysAgo(1), answeredUrl: null },
+  });
+  const back = out.pending.find(e => e.url === A);
+  check('N2 the rest is over: the page is resubmitted and the counter restarts',
+    back.attempts === 1 && back.sleepUntil === null
+      && out.sent.some(t => t.includes('Переотправляю в Bing')),
+    JSON.stringify(back).slice(0, 250));
 }
 
 const failed = results.filter(r => !r.pass);
