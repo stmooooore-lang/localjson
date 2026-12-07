@@ -62,6 +62,15 @@ const ASK_WINDOW = {
   endH: Number(process.env.ASK_WINDOW_END_H || '10'),
 };
 
+// Dynamic import for the shared ESM ledger and report modules.
+let ledgerModule, reportModule;
+async function loadESModules() {
+  if (!ledgerModule) {
+    ledgerModule = await import('./index-ledger.mjs');
+    reportModule = await import('./index-report.mjs');
+  }
+}
+
 // Google has no request-indexing quota at all - the model doesn't know a
 // property's quota until the UI reports the refuse.
 const RESULT_QUOTA_REFUSED_CODES = ['RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED'];
@@ -347,6 +356,8 @@ function verdictOf(inspectionResult) {
 // changing state is exactly what this bot exists to notice. Dropped URLs are
 // gone. Errors leave the entry untouched - an error is not a coverage change.
 async function filterIndexedUrls(state, gsc) {
+  await loadESModules();
+  const ledger = ledgerModule.loadLedger();
   let changed = false;
   let resumedNote = '';
 
@@ -366,6 +377,10 @@ async function filterIndexedUrls(state, gsc) {
 
     if (v.verdict === VERDICT_PASS) {
       console.log('[gsc] INDEXED: ' + entry.url + ' - dropped from the queue');
+      ledgerModule.recordGoogle(ledger, entry.url, { verdict: v.verdict, coverageState: v.coverageState });
+      ledgerModule.saveLedger(ledger);
+      const note = reportModule.indexedReport(ledger, 'Google', [{ url: entry.url }]);
+      await reportModule.sendReport(note);
       state.pending.splice(i, 1);
       i--;
       changed = true;
@@ -382,10 +397,15 @@ async function filterIndexedUrls(state, gsc) {
         entry.quotaCount = 0;
         entry.lastCoverage = v.coverageState;
         entry.lastAsked = null;
-        resumedNote += '\n🔄 <b>Google изменил состояние:' + escapeHtml(entry.url) + '</b>\n'
+        const note = '🔄 <b>Google изменил состояние:</b> ' + escapeHtml(entry.url) + '\n'
           + 'Сейчас: <code>' + escapeHtml(v.coverageState) + '</code>\n'
           + 'Запрос индексирования снова уместен.\n'
           + '<a href="' + inspectLink(entry.url) + '">Открыть проверку URL в Search Console</a>';
+        ledgerModule.recordGoogle(ledger, entry.url, { verdict: v.verdict, coverageState: v.coverageState });
+        ledgerModule.saveLedger(ledger);
+        const report = reportModule.indexedReport(ledger, 'Google', [{ url: entry.url }]);
+        await reportModule.sendReport(report + '\n' + note);
+        resumedNote += '\n' + note;
         console.log('[gsc] unparked: ' + entry.url + ' -> ' + stateLine);
         changed = true;
         continue;
@@ -404,7 +424,24 @@ async function filterIndexedUrls(state, gsc) {
       entry.lastCoverage = v.coverageState;
       changed = true;
     }
+    // Record every inspection to the ledger so the process has a full picture.
+    ledgerModule.recordGoogle(ledger, entry.url, { verdict: v.verdict, coverageState: v.coverageState });
+    ledgerModule.saveLedger(ledger);
     console.log('[gsc] queued: ' + entry.url + ' (' + stateLine + ')');
+  }
+
+  // 6. Stuck pages report - pages with no progress for >=14 days
+  const stuck = reportModule.stuckReport(ledger);
+  if (stuck) {
+    await reportModule.sendReport(stuck);
+    console.log('[gsc] stuck pages report sent');
+  }
+
+  // 7. Weekly digest - the only routine message
+  const digest = reportModule.digestReport(ledger);
+  if (digest) {
+    await reportModule.sendReport(digest);
+    console.log('[gsc] weekly digest sent');
   }
 
   // Every URL parked is the designed state, not an error case: it means the
