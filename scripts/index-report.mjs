@@ -13,7 +13,7 @@ import { summaryOf, nextCheckAt } from './index-ledger.mjs';
 
 export function indexedReport(ledger, engine, confirmed) {
   const today = new Date().toISOString().slice(0, 10);
-  const { total, bing, google, unfinished } = summaryOf(ledger);
+  const { total, bing, google } = summaryOf(ledger);
   const nextBing = nextCheckAt();
   const nextGoogle = nextCheckAt();
 
@@ -25,7 +25,7 @@ export function indexedReport(ledger, engine, confirmed) {
   lines.push(
     `В индексе Bing: ${bing} из ${total}`,
     `В индексе Google: ${google} из ${total}`,
-    `Осталось проиндексировать: ${unfinished}`,
+    `Осталось: Bing — ${total - bing} из ${total}, Google — ${total - google} из ${total}`,
     `Следующая проверка Bing: ${nextBing}, Google: ${nextGoogle}`
   );
   return lines.join('\n');
@@ -46,11 +46,11 @@ export function stuckReport(ledger) {
 }
 
 export function digestReport(ledger) {
-  const { total, bing, google, unfinished, stuck } = summaryOf(ledger);
+  const { total, bing, google, stuck } = summaryOf(ledger);
   if (total === 0) return null;
   const nextBing = nextCheckAt();
   const nextGoogle = nextCheckAt();
-  return `📊 <b>Индексация за неделю</b>\n\n${total} URL всего\nВ индексе Bing: ${bing}\nВ индексе Google: ${google}\nОсталось: ${unfinished}\n${stuck.length ? 'Застряли (' + stuck.length + '): ' + stuck.map(s => s.url.split('/').filter(Boolean).pop()).join(', ') : ''}\n\nСледующая проверка: ${nextBing} / ${nextGoogle}\nДействий не требуется — это отчёт, а не вопрос.`;
+  return `📊 <b>Индексация за неделю</b>\n\n${total} URL всего\nВ индексе Bing: ${bing}\nВ индексе Google: ${google}\nОсталось: Bing — ${total - bing} из ${total}, Google — ${total - google} из ${total}\n${stuck.length ? 'Застряли (' + stuck.length + '): ' + stuck.map(s => s.url.split('/').filter(Boolean).pop()).join(', ') : ''}\n\nСледующая проверка: ${nextBing} / ${nextGoogle}\nДействий не требуется — это отчёт, а не вопрос.`;
 }
 
 export async function sendReport(text) {

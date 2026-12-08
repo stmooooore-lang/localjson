@@ -91,7 +91,12 @@ export function recordBing(ledger, url, { impressions, indexed }) {
   const before = e.bing.indexed === true;
   e.bing.checkedAt = todayIso();
   e.bing.impressions = Number(impressions) || 0;
-  e.bing.indexed = (indexed !== undefined ? indexed === true : false) || e.bing.impressions > 0;
+  // Impressions are the strongest available evidence of being indexed, so they
+  // win over an explicit indexed:false. A drop back to 0 must not un-index.
+  // Sticky: a page that once had impressions stays indexed even if a later
+  // query returns 0, so a quiet week cannot un-index a page and re-announce it.
+  e.bing.indexed = e.bing.indexed || e.bing.impressions > 0 || indexed === true;
+  const now = e.bing.indexed;
   return now && !before;
 }
 
@@ -109,7 +114,14 @@ export function recordGoogle(ledger, url, { verdict, coverageState }) {
   e.google.checkedAt = todayIso();
   e.google.verdict = verdict || null;
   e.google.coverageState = coverageState || null;
-  const indexed = verdict === 'PASS' || /indexed/i.test(String(coverageState || ''));
+  // "Discovered - currently not indexed" contains the word "indexed" inside
+  // a negation, so a plain /indexed/ test would call an unindexed page
+  // indexed. Only verdict PASS, or a state that says indexed without a
+  // negation in front of it, is a page Google holds.
+  // The marker must not contain the word "indexed" either, or the test below
+  // would match the marker and undo the whole point of the negation check.
+  const state = String(coverageState || '').replace(/\bnot indexed\b/gi, 'NEG');
+  const indexed = verdict === 'PASS' || /indexed/i.test(state);
   e.google.indexed = indexed;
   return indexed && !before;
 }
