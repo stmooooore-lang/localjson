@@ -170,6 +170,30 @@ function tempLedger() {
     ledger.summaryOf({ urls: {} }).total === 0 && ledger.summaryOf({ urls: {} }).stuck.length === 0);
 }
 
+// ---------- K: a page nobody has asked about is unverified, not unindexed ----
+{
+  const l = { urls: {}, schedule: { bing: null, google: null }, lastEventAt: null, lastReportAt: null };
+  ledger.syncGoals(l, ['u1', 'u2', 'u3', 'u4', 'u5']);
+  ledger.recordGoogle(l, 'u1', { verdict: 'PASS', coverageState: 'Submitted and indexed' });
+  ledger.recordGoogle(l, 'u2', { verdict: 'NEUTRAL', coverageState: 'Crawled - currently not indexed' });
+  const s = ledger.summaryOf(l);
+  check('K1 checked-not-indexed and never-checked are counted separately',
+    s.total === 5 && s.google === 1 && s.googleUnverified === 3 && s.stuck.length === 0,
+    JSON.stringify(s));
+}
+
+// ---------- L: the report says what was never asked -------------------------
+{
+  const l = { urls: {}, schedule: { bing: null, google: null }, lastEventAt: null, lastReportAt: null };
+  ledger.syncGoals(l, ['https://x/a/', 'https://x/b/', 'https://x/c/']);
+  ledger.recordBing(l, 'https://x/a/', { impressions: 4 });
+  const text = report.digestReport(l);
+  check('L1 the digest names the pages that were never checked',
+    /В индексе Bing: 1/.test(text)
+      && /Ещё не проверено: Bing — 2, Google — 3/.test(text),
+    String(text).slice(0, 300));
+}
+
 const failed = results.filter(r => !r.pass);
 for (const r of results) console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.pass ? '' : '\n      ' + r.info));
 console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');

@@ -358,6 +358,11 @@ function verdictOf(inspectionResult) {
 async function filterIndexedUrls(state, gsc) {
   await loadESModules();
   const ledger = ledgerModule.loadLedger();
+  // sitemap.xml is the goal list for the process; the queue is only the
+  // subset that needs a press. Without this sync the ledger would only ever
+  // learn about the URLs somebody added to the queue by hand.
+  const sitemapUrls = readSitemapUrls();
+  ledgerModule.syncGoals(ledger, sitemapUrls);
   let changed = false;
   let resumedNote = '';
 
@@ -397,14 +402,15 @@ async function filterIndexedUrls(state, gsc) {
         entry.quotaCount = 0;
         entry.lastCoverage = v.coverageState;
         entry.lastAsked = null;
+        // The event report rides inside resumedNote, which main() sends
+        // exactly once. Sending it here too delivered the same event twice.
+        ledgerModule.recordGoogle(ledger, entry.url, { verdict: v.verdict, coverageState: v.coverageState });
+        const progress = reportModule.indexedReport(ledger, 'Google', [{ url: entry.url }]);
+        ledgerModule.saveLedger(ledger);
         const note = '🔄 <b>Google изменил состояние:</b> ' + escapeHtml(entry.url) + '\n'
-          + 'Сейчас: <code>' + escapeHtml(v.coverageState) + '</code>\n'
+          + progress + '\n'
           + 'Запрос индексирования снова уместен.\n'
           + '<a href="' + inspectLink(entry.url) + '">Открыть проверку URL в Search Console</a>';
-        ledgerModule.recordGoogle(ledger, entry.url, { verdict: v.verdict, coverageState: v.coverageState });
-        ledgerModule.saveLedger(ledger);
-        const report = reportModule.indexedReport(ledger, 'Google', [{ url: entry.url }]);
-        await reportModule.sendReport(report + '\n' + note);
         resumedNote += '\n' + note;
         console.log('[gsc] unparked: ' + entry.url + ' -> ' + stateLine);
         changed = true;
@@ -430,6 +436,29 @@ async function filterIndexedUrls(state, gsc) {
     console.log('[gsc] queued: ' + entry.url + ' (' + stateLine + ')');
   }
 
+  // 5. The queue only ever held the two pages that needed a press. The
+  // process is "what is indexed where", so every sitemap URL is inspected
+  // too - the URL Inspection quota is ~2000/day and 7 URLs is nothing. Without
+  // this the report says "Google 0 of 7", which is a lie about five pages that
+  // were simply never asked.
+  const queued = new Set(state.pending.map(e => e.url));
+  for (const url of Object.keys(ledger.urls)) {
+    if (queued.has(url)) continue;
+    const result = await gsc(url);
+    const v = result && !result.error ? verdictOf(result) : null;
+    if (!v) {
+      console.warn('[gsc] no verdict for ' + url);
+      continue;
+    }
+    const flipped = ledgerModule.recordGoogle(ledger, url, { verdict: v.verdict, coverageState: v.coverageState });
+    if (flipped) {
+      console.log('[gsc] INDEXED (outside the queue): ' + url);
+      const report = reportModule.indexedReport(ledger, 'Google', [{ url }]);
+      await reportModule.sendReport(report);
+    }
+  }
+  ledgerModule.saveLedger(ledger);
+
   // 6. Stuck pages report - pages with no progress for >=14 days
   const stuck = reportModule.stuckReport(ledger);
   if (stuck) {
@@ -437,11 +466,16 @@ async function filterIndexedUrls(state, gsc) {
     console.log('[gsc] stuck pages report sent');
   }
 
-  // 7. Weekly digest - the only routine message
-  const digest = reportModule.digestReport(ledger);
-  if (digest) {
-    await reportModule.sendReport(digest);
-    console.log('[gsc] weekly digest sent');
+  // 7. Weekly digest - the only routine message, gated by the ledger so the
+  // two bots cannot send it twice in the same week.
+  if (ledgerModule.digestDue(ledger)) {
+    const digest = reportModule.digestReport(ledger);
+    const sent = await reportModule.sendReport(digest);
+    if (sent) {
+      ledgerModule.markDigestSent(ledger);
+      ledgerModule.saveLedger(ledger);
+      console.log('[gsc] weekly digest sent');
+    }
   }
 
   // Every URL parked is the designed state, not an error case: it means the

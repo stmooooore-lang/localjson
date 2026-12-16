@@ -123,8 +123,13 @@ const check = (name, cond, detail) => {
     state: { pending: [A, B], lastUpdateId: 0, lastSentDate: daysAgo(10), askedUrl: null },
     verdicts: { [A]: { verdict: 'PASS', coverageState: 'Submitted and indexed' }, [B]: { verdict: 'NEUTRAL', coverageState: DISCOVERED } },
   });
-  check('D1 indexed URL is dropped from the queue',
-    out.pending.length === 1 && out.pending[0].url === B && out.sent.length === 1,
+  // Two messages by design now: the unified event report for the page Google
+  // just took, and the separate task prompt for the page that still needs a
+  // press. The survey era sent one of these; the founder's brief asks for both.
+  check('D1 indexed URL is dropped, the event is reported and the other is prompted',
+    out.pending.length === 1 && out.pending[0].url === B
+      && out.sent.some(t => t.includes('теперь в индексе Google'))
+      && out.sent.some(t => t.includes('Запрос индексирования')),
     JSON.stringify(out).slice(0, 300));
 }
 

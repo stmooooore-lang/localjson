@@ -12,8 +12,8 @@ on:
   workflow_dispatch:
 
 # A wake-up takes a few seconds, so overlapping runs should not happen -
-# but two runs writing state/gsc-queue.json at the same time would let one
-# overwrite the other's button handling. Serialise instead of racing.
+# but two runs writing state/ at the same time would let one overwrite the
+# other's button handling. Serialise instead of racing.
 concurrency:
   group: gsc-index-reminder
   cancel-in-progress: false
@@ -62,12 +62,16 @@ jobs:
             # A half-finished rebase leaves unmerged files, and the next
             # `git commit` would fail on an inconsistent index.
             git rebase --abort 2>/dev/null || true
-            git add state/gsc-queue.json
+            # The whole state dir: state/index-ledger.json is the process's
+            # memory now, and committing only the legacy queue file meant the
+            # ledger was rewritten from scratch on every run - which is how the
+            # digest ended up reporting seven pages as never indexed.
+            git add state/
             if git diff --cached --quiet; then
               echo "No changes to commit"
               exit 0
             fi
-            git commit -m "bot: update GSC indexing queue"
+            git commit -m "bot: update indexing state (ledger + queue)"
 
             # Try push with rebase on conflict
             if git pull --rebase origin main && git push; then

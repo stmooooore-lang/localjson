@@ -52,12 +52,15 @@ jobs:
             # A half-finished rebase leaves unmerged files, and the next
             # `git commit` would fail on an inconsistent index.
             git rebase --abort 2>/dev/null || true
-            git add state/bing-queue.json
+            # state/ as a whole: the unified ledger lives here, and the
+            # legacy bing-queue.json is renamed away on the first run of the
+            # new driver. Committing only one of them lost the other's work.
+            git add state/
             if git diff --cached --quiet; then
               echo "No changes to commit"
               exit 0
             fi
-            git commit -m "bot: update Bing indexing queue"
+            git commit -m "bot: update indexing state (ledger + queue)"
 
             # Try push with rebase on conflict
             if git pull --rebase origin main && git push; then

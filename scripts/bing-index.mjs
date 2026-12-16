@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createTelegram, escapeHtml } from './telegram.mjs';
-import { loadLedger, saveLedger, recordBing, recordBingSubmitted, syncGoals, summaryOf, nextCheckAt } from './index-ledger.mjs';
+import { loadLedger, saveLedger, recordBing, recordBingSubmitted, syncGoals, digestDue, markDigestSent } from './index-ledger.mjs';
 import { indexedReport, digestReport, sendReport } from './index-report.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -167,13 +167,16 @@ async function main() {
 
   console.log('[bing] submitted ' + (quota.daily - leftQuota) + ' URL(s); quota left: ' + leftQuota);
 
-  // 4. Weekly digest - the only routine message.
-  // The digest is sent from the ledger's schedule, not from a separate state.
-  const digest = digestReport(ledger);
-  if (digest) {
-    // Only send if it's time (the ledger tracks lastReportAt via the digest function).
+  // 4. Weekly digest - the only routine message, and only once a week: the
+  // ledger decides, so two bots running the same day cannot double it.
+  if (digestDue(ledger)) {
+    const digest = digestReport(ledger);
     const sent = await sendReport(digest);
-    console.log(sent ? '[bing] weekly digest sent' : '[bing] digest send failed');
+    if (sent) {
+      markDigestSent(ledger);
+      saveLedger(ledger);
+      console.log('[bing] weekly digest sent');
+    }
   }
 
   saveLedger(ledger);

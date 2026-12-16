@@ -24,7 +24,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LEDGER_PATH = path.join(ROOT, 'state', 'index-ledger.json');
+// LEDGER_DIR lets a test point the ledger elsewhere, so a suite never writes
+// the real process state. Production sets nothing and gets state/.
+const LEDGER_PATH = process.env.LEDGER_DIR
+  ? path.join(process.env.LEDGER_DIR, 'index-ledger.json')
+  : path.join(ROOT, 'state', 'index-ledger.json');
 
 export const GOAL_EVERY_DAYS = 3;   // how often an unfinished page is re-checked
 export const STUCK_AFTER_DAYS = 14; // after this long unfinished, the founder hears about it
@@ -52,7 +56,7 @@ function emptyEntry() {
   };
 }
 
-const emptyLedger = () => ({ urls: {}, schedule: { bing: null, google: null }, lastEventAt: null, lastReportAt: null });
+const emptyLedger = () => ({ urls: {}, schedule: { bing: null, google: null }, lastEventAt: null, lastReportAt: null, lastDigestAt: null });
 
 export function loadLedger() {
   let raw = null;
@@ -68,6 +72,7 @@ export function loadLedger() {
       schedule: parsed.schedule || { bing: null, google: null },
       lastEventAt: parsed.lastEventAt || null,
       lastReportAt: parsed.lastReportAt || null,
+      lastDigestAt: parsed.lastDigestAt || null,
     };
   } catch {
     return emptyLedger();
@@ -140,7 +145,8 @@ export function syncGoals(ledger, sitemapUrls) {
 }
 
 export function summaryOf(ledger) {
-  let total = 0, bing = 0, google = 0, both = 0, unfinished = 0;
+  let total = 0, bing = 0, google = 0, both = 0;
+  let bingChecked = 0, googleChecked = 0;
   const stuck = [];
   const today = todayIso();
   for (const url of Object.keys(ledger.urls)) {
@@ -148,16 +154,40 @@ export function summaryOf(ledger) {
     total += 1;
     const b = e.bing.indexed === true;
     const g = e.google.indexed === true;
+    if (e.bing.checkedAt) bingChecked += 1;
+    if (e.google.checkedAt) googleChecked += 1;
     if (b) bing += 1;
     if (g) google += 1;
     if (b && g) both += 1;
-    if (!b || !g) {
-      unfinished += 1;
+    // Only a page that was actually checked and did not move can be stuck.
+    if ((!b || !g) && (e.bing.checkedAt || e.google.checkedAt)) {
       const since = Math.max(daysBetween(e.bing.checkedAt || today, today), daysBetween(e.google.checkedAt || today, today));
       if (since >= STUCK_AFTER_DAYS) stuck.push({ url, since, bing: b, google: g });
     }
   }
-  return { total, bing, google, both, unfinished, stuck };
+  return {
+    total, bing, google, both,
+    // Unverified is not the same as unindexed: five pages nobody has asked
+    // about must not be reported as five pages Google refused.
+    bingUnverified: Math.max(0, total - bingChecked),
+    googleUnverified: Math.max(0, total - googleChecked),
+    unfinished: Math.max(0, total - both),
+    stuck,
+  };
+}
+
+// The weekly digest is a routine message, so it must be rate-limited in the
+// ledger itself: otherwise every run of either bot would send it, which is
+// exactly the spam the founder complained about.
+export function digestDue(ledger, everyDays = 7) {
+  if (everyDays <= 0) return false;
+  const last = ledger.lastDigestAt;
+  if (!last) return true;
+  return daysBetween(last, todayIso()) >= everyDays;
+}
+
+export function markDigestSent(ledger) {
+  ledger.lastDigestAt = todayIso();
 }
 
 export function nextCheckAt(days = GOAL_EVERY_DAYS) {
