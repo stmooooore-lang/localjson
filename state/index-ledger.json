@@ -97,6 +97,20 @@
         "coverageState": null,
         "checkedAt": null
       }
+    },
+    "https://localjson-black.vercel.app/blog/large-json-viewer/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": null
+      },
+      "google": {
+        "indexed": false,
+        "verdict": "NEUTRAL",
+        "coverageState": "URL is unknown to Google",
+        "checkedAt": "2026-12-17"
+      }
     }
   },
   "schedule": {
