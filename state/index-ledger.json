@@ -1,0 +1,109 @@
+{
+  "urls": {
+    "https://localjson-black.vercel.app/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    },
+    "https://localjson-black.vercel.app/es/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    },
+    "https://localjson-black.vercel.app/blog/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    },
+    "https://localjson-black.vercel.app/blog/compare-json-files/": {
+      "bing": {
+        "indexed": true,
+        "impressions": 6,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    },
+    "https://localjson-black.vercel.app/blog/json-formatter-online/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    },
+    "https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    },
+    "https://localjson-black.vercel.app/blog/map-vendor-json/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-17"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
+    }
+  },
+  "schedule": {
+    "bing": null,
+    "google": null
+  },
+  "lastEventAt": null,
+  "lastReportAt": null,
+  "lastDigestAt": "2026-12-17"
+}
