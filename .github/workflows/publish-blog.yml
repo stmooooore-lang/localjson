@@ -60,12 +60,21 @@ jobs:
           echo "npm ci failed three times on a runner whose environment we do not control"
           exit 1
 
+      # Non-fatal on purpose. Publishing an article does not need the browser:
+      # bin/build-blog.mjs only shells out to make-screenshot.mjs when a post
+      # references a PNG that does not exist yet, and if that fails it warns and
+      # keeps going. Making this browser install fatal is how 8 consecutive
+      # scheduled runs failed without publishing anything at all.
       - name: Install Playwright chromium
+        continue-on-error: true
         run: |
-          set -e
-          # The binary from the lockfile, not whatever npx would fetch today:
-          # a mismatched browser is a classic "worked yesterday" failure.
-          node_modules/.bin/playwright install --with-deps chromium
+          # A stale apt index in the runner image is a recurring reason a
+          # browser install that works locally fails on CI.
+          sudo apt-get update || echo "[warn] apt-get update failed, trying anyway"
+          # The binary pinned by the lockfile, never whatever npx would fetch
+          # today - a mismatched browser is a classic "worked yesterday" break.
+          node_modules/.bin/playwright install --with-deps chromium \
+            || echo "[warn] playwright install failed - the article still publishes, just without a new screenshot"
       - name: Generate Article Draft
         run: node bin/generate-article.mjs
         env:
