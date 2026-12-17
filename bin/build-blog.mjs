@@ -308,6 +308,11 @@ function renderTemplate(template, fm, bodyHtml, canonical, jsonLd, slug) {
 function updateSitemap(posts) {
     const NS = 'http://www.sitemaps.org/schemas/sitemap/0.9';
     const XHTML_NS = 'http://www.w3.org/1999/xhtml';
+    // Newest post first, computed here: posts arrives unsorted and the caller's
+    // own sort lives in another function. Same value the blog index shows.
+    const newestPostDate = posts.length > 0
+        ? [...posts].sort((a, b) => b.date.localeCompare(a.date))[0].date
+        : new Date().toISOString().slice(0,10);
 
     // Read existing sitemap and parse loc, lastmod, changefreq, priority
     let existingUrls = [];
@@ -342,7 +347,7 @@ function updateSitemap(posts) {
     // Also add /blog/ index
     blogUrls.unshift({
         loc: BLOG_URL,
-        lastmod: posts.length > 0 ? posts[0].date : new Date().toISOString().slice(0,10),
+        lastmod: newestPostDate,
         changefreq: 'weekly',
         priority: '0.9'
     });
@@ -399,7 +404,12 @@ function generateBlogIndex(posts, template) {
         `;
     }
 
-    const today = new Date().toISOString().slice(0,10);
+    // The blog index is dated by its newest article, not by the day the
+    // generator happened to run. Baking in "today" broke the documented
+    // idempotency contract - every run rewrote the page and the sitemap - and
+    // told search engines the index had fresh content when nothing new was
+    // published. Fall back to the run date only when the blog is empty.
+    const today = sorted.length > 0 ? sorted[0].date : new Date().toISOString().slice(0,10);
     const indexTemplate = template
         .replace(/\{\{TITLE\}\}/g, 'Blog')
         .replace(/\{\{DESCRIPTION\}\}/g, 'Latest articles on JSON tooling, validation, conversion, and B2B data workflows.')
