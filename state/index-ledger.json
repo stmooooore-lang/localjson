@@ -8,10 +8,10 @@
         "checkedAt": "2026-12-17"
       },
       "google": {
-        "indexed": false,
-        "verdict": null,
-        "coverageState": null,
-        "checkedAt": null
+        "indexed": true,
+        "verdict": "PASS",
+        "coverageState": "Submitted and indexed",
+        "checkedAt": "2026-12-17"
       }
     },
     "https://localjson-black.vercel.app/es/": {
@@ -22,10 +22,10 @@
         "checkedAt": "2026-12-17"
       },
       "google": {
-        "indexed": false,
-        "verdict": null,
-        "coverageState": null,
-        "checkedAt": null
+        "indexed": true,
+        "verdict": "PASS",
+        "coverageState": "Submitted and indexed",
+        "checkedAt": "2026-12-17"
       }
     },
     "https://localjson-black.vercel.app/blog/": {
@@ -36,10 +36,10 @@
         "checkedAt": "2026-12-17"
       },
       "google": {
-        "indexed": false,
-        "verdict": null,
-        "coverageState": null,
-        "checkedAt": null
+        "indexed": true,
+        "verdict": "PASS",
+        "coverageState": "Submitted and indexed",
+        "checkedAt": "2026-12-17"
       }
     },
     "https://localjson-black.vercel.app/blog/compare-json-files/": {
@@ -65,9 +65,9 @@
       },
       "google": {
         "indexed": false,
-        "verdict": null,
-        "coverageState": null,
-        "checkedAt": null
+        "verdict": "NEUTRAL",
+        "coverageState": "Discovered - currently not indexed",
+        "checkedAt": "2026-12-17"
       }
     },
     "https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/": {
@@ -78,10 +78,10 @@
         "checkedAt": "2026-12-17"
       },
       "google": {
-        "indexed": false,
-        "verdict": null,
-        "coverageState": null,
-        "checkedAt": null
+        "indexed": true,
+        "verdict": "PASS",
+        "coverageState": "Submitted and indexed",
+        "checkedAt": "2026-12-17"
       }
     },
     "https://localjson-black.vercel.app/blog/map-vendor-json/": {
