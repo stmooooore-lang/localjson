@@ -21,7 +21,7 @@
     "slug": "large-json-viewer",
     "title": "Reading Large JSON Files Without a Headache",
     "cluster": "viewer",
-    "status": "pending"
+    "status": "draft"
   },
   {
     "slug": "flatten-nested-json",
