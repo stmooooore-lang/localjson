@@ -31,55 +31,17 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      # A cache miss here is not worth failing over: the install is idempotent
-      # and the cache only has to pay for itself in CI time.
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            node_modules
-          key: ${{ runner.os }}-pkgs-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-pkgs-
-
-      # One step, one thing. The previous single "Install dependencies" step
-      # failed in 8 straight scheduled runs and the run view could not say
-      # whether it was npm ci or the browser download, which made every
-      # diagnosis a guess.
-      - name: Install node dependencies
-        run: |
-          set -e
-          node --version
-          npm --version
-          echo "lock:"; grep -m1 lockfileVersion package-lock.json || grep -m1 '"lockfileVersion"' package-lock.json || true
-          for attempt in 1 2 3; do
-            echo "npm ci attempt $attempt"
-            npm ci --no-audit --no-fund && exit 0
-            sleep $((attempt * 15))
-          done
-          echo "npm ci failed three times on a runner whose environment we do not control"
-          exit 1
-
-      # Non-fatal on purpose. Publishing an article does not need the browser:
-      # bin/build-blog.mjs only shells out to make-screenshot.mjs when a post
-      # references a PNG that does not exist yet, and if that fails it warns and
-      # keeps going. Making this browser install fatal is how 8 consecutive
-      # scheduled runs failed without publishing anything at all.
-      - name: Install Playwright chromium
-        continue-on-error: true
-        run: |
-          # A stale apt index in the runner image is a recurring reason a
-          # browser install that works locally fails on CI.
-          sudo apt-get update || echo "[warn] apt-get update failed, trying anyway"
-          # The binary pinned by the lockfile, never whatever npx would fetch
-          # today - a mismatched browser is a classic "worked yesterday" break.
-          node_modules/.bin/playwright install --with-deps chromium \
-            || echo "[warn] playwright install failed - the article still publishes, just without a new screenshot"
+      # Nothing in this workflow needs node_modules. Every script it runs
+      # (bin/generate-article.mjs, bin/build-blog.mjs, scripts/submit-indexnow.mjs,
+      # acceptance/blog-check.mjs) imports from node: builtins only; the one
+      # tool that needed a dependency, the screenshot maker, is a local command
+      # the founder runs by hand. Removing npm ci and the Playwright install
+      # removes the two steps that failed 9 consecutive runs.
       - name: Generate Article Draft
         run: node bin/generate-article.mjs
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-      - name: Build Blog and Screenshot
+      - name: Build Blog and Sitemap
         run: node bin/build-blog.mjs
       - name: Submit to IndexNow
         run: node scripts/submit-indexnow.mjs

@@ -12,7 +12,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,7 +20,6 @@ const TEMPLATE_PATH = path.join(ROOT, 'blog', 'template.html');
 const BLOG_DIR = path.join(ROOT, 'blog');
 const SITEMAP_PATH = path.join(ROOT, 'sitemap.xml');
 const ASSETS_DIR = path.join(ROOT, 'blog', 'assets');
-const SCREENSHOT_SCRIPT = path.join(ROOT, 'bin', 'make-screenshot.mjs');
 
 const ORIGIN = 'https://localjson-black.vercel.app';
 const BLOG_URL = `${ORIGIN}/blog/`;
@@ -472,24 +470,16 @@ function escapeAttr(str) {
         .replace(/>/g, '&gt;');
 }
 
-// Generate blog/assets/<name>.png on demand (at most once per name per build).
+// Does blog/assets/<name>.png exist? Screenshots are captured by hand with
+// bin/make-screenshots.mjs (the browser it needs is not installed in CI), so a
+// missing PNG is reported loudly and the placeholder is dropped rather than
+// published as the literal text "{{SCREENSHOT:...}}" a reader would see.
 function ensureScreenshot(name, slug) {
     const pngPath = path.join(ASSETS_DIR, `${name}.png`);
     if (fs.existsSync(pngPath)) return true;
 
-    info(`screenshot "${name}" missing — generating via bin/make-screenshot.mjs`);
-    try {
-        execFileSync(process.execPath, [SCREENSHOT_SCRIPT, name], { cwd: ROOT, stdio: 'inherit' });
-    } catch (err) {
-        warn(`screenshot "${name}" for post "${slug}" failed to generate (${String(err.message).split('\n')[0]}) — placeholder left as-is`);
-        return false;
-    }
-
-    if (!fs.existsSync(pngPath)) {
-        warn(`screenshot "${name}" for post "${slug}" was not created — placeholder left as-is`);
-        return false;
-    }
-    return true;
+    warn(`screenshot "${name}" for post "${slug}" is missing — run \`node bin/make-screenshots.mjs\` locally, the paragraph is dropped for now`);
+    return false;
 }
 
 // alt: frontmatter override, else the nearest preceding <h2>, else the post title.
@@ -516,13 +506,15 @@ function applyScreenshots(html, fm, slug) {
     const imgTag = (name, offset) =>
         `<img src="/blog/assets/${name}.png" alt="${escapeAttr(screenshotAlt(html, offset, fm))}" width="1440" height="900" loading="lazy" decoding="async">`;
 
-    // A placeholder alone in its own paragraph becomes a bare <img>.
+    // A placeholder alone in its own paragraph becomes a bare <img>; with no
+    // PNG the whole paragraph goes, so the published page carries neither the
+    // raw placeholder nor an empty box.
     let out = html.replace(/<p>\s*\{\{SCREENSHOT:([a-z0-9-]+)\}\}\s*<\/p>/g, (match, name, offset) =>
-        available.get(name) ? imgTag(name, offset) : match);
+        available.get(name) ? imgTag(name, offset) : '');
 
-    // Any remaining inline placeholder is replaced in place.
+    // Any remaining inline placeholder is replaced in place, or dropped.
     out = out.replace(SCREENSHOT_RE, (match, name, offset) =>
-        available.get(name) ? imgTag(name, offset) : match);
+        available.get(name) ? imgTag(name, offset) : '');
 
     return out;
 }
