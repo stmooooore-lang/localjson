@@ -213,12 +213,25 @@ async function main() {
   console.log(`[generate-article] Generating article for: ${topic.title} (${topic.slug})`);
   console.log(`[generate-article] Existing articles for internal links: ${existingArticles.length}`);
 
+  // Screenshots the article may reference. CI has no browser: a PNG the
+  // generator invents does not exist, its paragraph is dropped from the
+  // published page, and the founder has to capture it by hand. Pointing the
+  // model at the existing library turns that manual step into the exception.
+  const screenshotLibrary = fs.readdirSync(path.join(ROOT, 'blog', 'assets'))
+    .filter(f => f.endsWith('.png'))
+    .map(f => f.replace(/\.png$/, ''))
+    .sort();
+
   // Inject existing articles into system prompt for internal linking
   let augmentedSystemPrompt = systemPrompt;
   if (existingArticles.length > 0) {
     const articlesList = existingArticles.map(a => `- [[${a.slug}]] — ${a.title}`).join('\n');
     const injection = `\n\n## Existing Articles for Internal Linking\nYou MUST include at least one internal link to an existing article using the [[slug]] syntax.\nAvailable articles:\n${articlesList}\n\nChoose the most relevant article(s) and link naturally in the body (e.g., in "Try LocalJSON", "Best Practices", or method comparison sections).\n`;
     augmentedSystemPrompt = systemPrompt + injection;
+  }
+  if (screenshotLibrary.length > 0) {
+    const shotsList = screenshotLibrary.map(n => `- {{SCREENSHOT:${n}}}`).join('\n');
+    augmentedSystemPrompt += `\n\n## Available Screenshots\nScreenshots are captured in advance; you cannot create new ones. When a section would benefit from an image, reference one from this library, and only where it genuinely fits:\n${shotsList}\n\nIf none of them fits a section, write that section without a screenshot. Do NOT invent new screenshot names - a name that is not in this list produces an article with a missing image.\n`;
   }
 
   // 3. Sectioned generation
@@ -247,6 +260,16 @@ async function main() {
 
     articleMarkdown = intro + '\n\n' + bodies.join('\n\n') + '\n';
     console.log(`[generate-article]   assembled total: ${countWords(articleMarkdown)} words`);
+
+    // The screenshot library was offered in the prompt; if the model invented
+    // names anyway, say so here where the run view shows it. build-blog drops
+    // those paragraphs, so the article still publishes without a broken image.
+    const invented = [...articleMarkdown.matchAll(/\{\{SCREENSHOT:([a-z0-9-]+)\}\}/g)]
+      .map(m => m[1])
+      .filter(name => !screenshotLibrary.includes(name));
+    for (const name of [...new Set(invented)]) {
+      console.warn(`[generate-article] WARN screenshot "${name}" is not in blog/assets/ - its paragraph will be dropped until \`node bin/make-screenshots.mjs\` captures it`);
+    }
   } catch (err) {
     console.error('[generate-article] Failed to generate article:', err.message);
     process.exit(1);
