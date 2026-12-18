@@ -194,6 +194,20 @@ function tempLedger() {
     String(text).slice(0, 300));
 }
 
+// ---------- M: a page Bing already knows is not resubmitted ----------------
+{
+  const l = { urls: {}, schedule: { bing: null, google: null }, lastEventAt: null, lastReportAt: null };
+  ledger.syncGoals(l, ['u1', 'u2', 'u3']);
+  ledger.recordBing(l, 'u1', { impressions: 6 });
+  const unsent = ['u1', 'u2', 'u3'].filter(u => {
+    const b = l.urls[u].bing;
+    return b.submittedAt === null && !b.indexed && !(b.impressions > 0);
+  });
+  check('M1 a page with impressions is not treated as unsent, a never-submitted one is',
+    !unsent.includes('u1') && unsent.includes('u2') && unsent.includes('u3'),
+    JSON.stringify(unsent));
+}
+
 const failed = results.filter(r => !r.pass);
 for (const r of results) console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.pass ? '' : '\n      ' + r.info));
 console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');

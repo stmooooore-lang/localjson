@@ -422,6 +422,11 @@ async function filterIndexedUrls(state, gsc) {
         entry.lastCoverage = v.coverageState;
         changed = true;
       }
+      // The inspection happened, so it belongs in the ledger even though the
+      // URL is parked: without this, a page parked for weeks reported itself
+      // as "never checked" while the queue log said otherwise.
+      ledgerModule.recordGoogle(ledger, entry.url, { verdict: v.verdict, coverageState: v.coverageState });
+      ledgerModule.saveLedger(ledger);
       console.log('[gsc] parked: ' + entry.url + ' (' + stateLine + ') - no prompt');
       continue;
     }

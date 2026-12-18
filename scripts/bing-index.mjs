@@ -153,9 +153,13 @@ async function main() {
 
   // 3. Submit new URLs that have never been sent.
   let leftQuota = quota.daily;
-  const unsent = Object.keys(ledger.urls).filter(u =>
-    ledger.urls[u].bing.submittedAt === null
-  );
+  // A page with recorded impressions is already known to Bing; treating it as
+  // unsent would resubmit it every run and burn quota. submittedAt is only
+  // absent for submissions that predate the unified ledger.
+  const unsent = Object.keys(ledger.urls).filter(u => {
+    const b = ledger.urls[u].bing;
+    return b.submittedAt === null && !b.indexed && !(b.impressions > 0);
+  });
   for (let i = 0; i < unsent.length && leftQuota > 0; i += BATCH_SIZE) {
     const batch = unsent.slice(i, i + BATCH_SIZE);
     const result = await submitBatch(batch);

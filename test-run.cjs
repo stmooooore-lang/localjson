@@ -160,10 +160,14 @@ const check = (name, cond, detail) => {
   fs.rmSync(require('node:path').join(__dirname, 'state', 'gsc-queue.json'), { force: true });
   const out = run({});
   fs.rmSync(require('node:path').join(__dirname, 'state', 'gsc-queue.json'), { force: true });
-  check('G1 first run seeds 7 sitemap URLs and prompts the first',
-    out.pending && out.pending.length === 7 && out.pending[0].url === 'https://localjson-black.vercel.app/'
+  const sitemapUrls = (() => {
+    const xml = fs.readFileSync(require('node:path').join(__dirname, 'sitemap.xml'), 'utf8');
+    return [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(m => m[1]);
+  })();
+  check('G1 first run seeds every sitemap URL and prompts the first',
+    out.pending && out.pending.length === sitemapUrls.length && out.pending[0].url === sitemapUrls[0]
       && out.sent.length === 1 && out.sent[0].includes('Homepage'),
-    JSON.stringify(out).slice(0, 300));
+    JSON.stringify({ expected: sitemapUrls.length, got: out.pending && out.pending.length }).slice(0, 300));
 }
 
 // ---- summary ---------------------------------------------------------------
