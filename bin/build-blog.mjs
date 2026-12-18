@@ -361,12 +361,11 @@ function updateSitemap(posts) {
         xml += `    <lastmod>${u.lastmod}</lastmod>\n`;
         xml += `    <changefreq>${u.changefreq}</changefreq>\n`;
         xml += `    <priority>${u.priority}</priority>\n`;
-        // Add hreflang for known URLs
-        if (u.loc === ORIGIN + '/' || u.loc === BLOG_URL) {
-            xml += `    <xhtml:link rel="alternate" hreflang="en" href="${ORIGIN}/"/>\n`;
-            xml += `    <xhtml:link rel="alternate" hreflang="es" href="${ORIGIN}/es/"/>\n`;
-            xml += `    <xhtml:link rel="alternate" hreflang="x-default" href="${ORIGIN}/"/>\n`;
-        } else if (u.loc === ORIGIN + '/es/') {
+        // hreflang only where a translation actually exists: the tool page has
+        // a real Spanish twin at /es/, the blog does not. Claiming one anyway
+        // sent Google from an English article to the Spanish homepage - a
+        // different page entirely - which is the classic wrong-hreflang error.
+        if (u.loc === ORIGIN + '/' || u.loc === ORIGIN + '/es/') {
             xml += `    <xhtml:link rel="alternate" hreflang="en" href="${ORIGIN}/"/>\n`;
             xml += `    <xhtml:link rel="alternate" hreflang="es" href="${ORIGIN}/es/"/>\n`;
             xml += `    <xhtml:link rel="alternate" hreflang="x-default" href="${ORIGIN}/"/>\n`;
