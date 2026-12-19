@@ -23,8 +23,8 @@ const DYNAMIC = [
 ];
 
 const PACKAGES = [
-  { zip: 'localjson.zip', files: ['LocalJSON_Pro_Offline_Version.html', 'LocalJSON_Pro_Documentation_and_License_Key.html', 'README.txt'] },
-  { zip: 'localjson-es.zip', files: ['LocalJSON_Pro_Offline_Version_es.html', 'LocalJSON_Pro_Documentation_and_License_Key_es.html', 'README_es.txt'] },
+  { zip: 'localjson.zip', files: ['LocalJSON_Pro_Offline_Version.html', 'LocalJSON_Pro_Documentation_and_License_Key.html', 'INSTRUCTIONS.txt'] },
+  { zip: 'localjson-es.zip', files: ['LocalJSON_Pro_Offline_Version_es.html', 'LocalJSON_Pro_Documentation_and_License_Key_es.html', 'INSTRUCTIONS_es.txt'] },
 ];
 // Every HTML the buyer receives, not just the tool page: the licence page is
 // checked on the same footing.
