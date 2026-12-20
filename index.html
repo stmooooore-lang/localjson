@@ -773,6 +773,20 @@
         </table>
     </section>
 
+    <!--
+      Testimonials: reserved for real quotes only. The section renders nothing
+      until data/testimonials.json exists and has at least one entry - there is
+      no placeholder content, because a privacy tool with invented testimonials
+      would undermine the only claim it makes. To publish one: append
+      { "quote", "name", "role", "source", "url" } to that file and rebuild;
+      see marketing/testimonials-HOWTO.md.
+    -->
+    <section id="testimonials" aria-labelledby="testimonials-heading" style="max-width: 1000px; margin: 60px auto; padding: 0 16px; display: none;">
+        <h2 id="testimonials-heading" style="font-size: 28px; font-weight: 700; color: white; margin-bottom: 8px; text-align: center;">What users say</h2>
+        <p id="testimonials-note" style="color: #94a3b8; margin-bottom: 32px; text-align: center; font-size: 13px;">Every quote is a real comment, linked to its source.</p>
+        <div id="testimonials-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;"></div>
+    </section>
+
     <footer>
         <p data-i18n="footer-tagline">&copy; 2026 LocalJSON Studio. Built for global freelancers, developers, and analysts.</p>
         <p style="margin-top: 8px; font-size: 12px; color: #64748b;">
@@ -786,6 +800,37 @@
             <a href="/blog/" style="color: #6366f1;">Blog</a>
         </p>
     </footer>
+
+    <script>
+        // Testimonials are opt-in by content: the section stays hidden until
+        // data/testimonials.json exists and contains at least one quote.
+        (async () => {
+            try {
+                const res = await fetch('data/testimonials.json');
+                if (!res.ok) return;
+                const items = await res.json();
+                if (!Array.isArray(items) || items.length === 0) return;
+                const grid = document.getElementById('testimonials-grid');
+                for (const t of items) {
+                    if (!t.quote || !t.name) continue;
+                    const card = document.createElement('div');
+                    card.style.cssText = 'background:#020617; border:1px solid #1e293b; border-radius:12px; padding:20px;';
+                    const source = t.url
+                        ? `<a href="${t.url}" target="_blank" rel="noopener" style="color:#6366f1; font-size:12px;">${t.source || 'source'}</a>`
+                        : (t.source ? `<span style="color:#64748b; font-size:12px;">${t.source}</span>` : '');
+                    card.innerHTML =
+                        '<p style="color:#e2e8f0; line-height:1.6; margin:0 0 12px;">&ldquo;' + t.quote + '&rdquo;</p>'
+                        + '<p style="margin:0; font-size:13px;"><span style="color:white; font-weight:600;">' + t.name + '</span>'
+                        + (t.role ? ' <span style="color:#64748b;">&middot; ' + t.role + '</span>' : '')
+                        + (source ? '<br>' + source : '') + '</p>';
+                    grid.appendChild(card);
+                }
+                if (grid.children.length > 0) {
+                    document.getElementById('testimonials').style.display = 'block';
+                }
+            } catch { /* no testimonials yet - the section stays hidden */ }
+        })();
+    </script>
 
     <div id="m" class="modal-overlay hidden">
         <div class="modal">
