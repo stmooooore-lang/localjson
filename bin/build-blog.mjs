@@ -286,12 +286,39 @@ function buildJsonLd(fm, canonical) {
 
 /* ------------------------------------------------------------------ template rendering */
 
-function renderTemplate(template, fm, bodyHtml, canonical, jsonLd, slug) {
+function renderTemplate(template, fm, bodyHtml, canonical, jsonLd, slug, isEs, pairUrl) {
     const keywordsStr = Array.isArray(fm.keywords) ? fm.keywords.join(', ') : fm.keywords;
+    // hreflang only names a twin that exists: an EN article with a translated
+    // twin lists both plus x-default -> EN; an untranslated article lists only
+    // itself (the old template claimed a Spanish twin that never existed).
+    let hreflangBlock = '';
+    if (isEs && pairUrl) {
+        hreflangBlock = `<link rel="alternate" hreflang="en" href="${pairUrl}">\n`
+            + `<link rel="alternate" hreflang="es" href="${canonical}">\n`
+            + `<link rel="alternate" hreflang="x-default" href="${pairUrl}">`;
+    } else if (pairUrl) {
+        hreflangBlock = `<link rel="alternate" hreflang="en" href="${canonical}">\n`
+            + `<link rel="alternate" hreflang="es" href="${pairUrl}">\n`
+            + `<link rel="alternate" hreflang="x-default" href="${canonical}">`;
+    } else {
+        hreflangBlock = `<link rel="alternate" hreflang="en" href="${canonical}">\n`
+            + `<link rel="alternate" hreflang="x-default" href="${canonical}">`;
+    }
+    // The switcher jumps between the two twins; a page with no twin keeps the
+    // button inert (empty href target) instead of sending the reader somewhere
+    // unrelated - the old build sent ES readers of any article to /es/.
+    const esUrl = isEs ? canonical : (pairUrl || '');
+    const enUrl = isEs ? (pairUrl || '') : canonical;
     return template
+        .replace(/\{\{ES_URL\}\}/g, esUrl)
+        .replace(/\{\{EN_URL\}\}/g, enUrl)
+        .replace(/\{\{ARIA_EN\}\}/g, isEs ? 'false' : 'true')
+        .replace(/\{\{ARIA_ES\}\}/g, isEs ? 'true' : 'false')
+        .replace(/\{\{LANG\}\}/g, isEs ? 'es' : 'en')
         .replace(/\{\{TITLE\}\}/g, escapeHtml(fm.title))
         .replace(/\{\{DESCRIPTION\}\}/g, escapeHtml(fm.description))
         .replace(/\{\{CANONICAL\}\}/g, canonical)
+        .replace(/\{\{HREFLANG\}\}/g, hreflangBlock)
         .replace(/\{\{DATE_ISO\}\}/g, fm.date)
         .replace(/\{\{DATE_HUMAN\}\}/g, formatDateHuman(fm.date))
         .replace(/\{\{CLUSTER\}\}/g, escapeHtml(fm.cluster))
@@ -335,20 +362,40 @@ function updateSitemap(posts) {
 
     // Build new URL set: keep existing non-blog URLs, replace blog URLs
     const keepUrls = existingUrls.filter(u => !u.loc.includes('/blog/'));
-    const blogUrls = posts.map(p => ({
-        loc: `${BLOG_URL}${p.slug}/`,
-        lastmod: p.date,
-        changefreq: 'monthly',
-        priority: '0.8'
-    }));
-
-    // Also add /blog/ index
-    blogUrls.unshift({
-        loc: BLOG_URL,
-        lastmod: newestPostDate,
-        changefreq: 'weekly',
-        priority: '0.9'
-    });
+    const esSlugs = new Set(posts.filter(p => p.lang === 'es').map(p => p.slug));
+    const blogUrls = [
+        // /blog/ index (EN)
+        {
+            loc: BLOG_URL,
+            lastmod: newestPostDate,
+            changefreq: 'weekly',
+            priority: '0.9'
+        },
+        // /es/blog/ index (ES)
+        {
+            loc: `${ORIGIN}/es/blog/`,
+            lastmod: newestPostDate,
+            changefreq: 'weekly',
+            priority: '0.9'
+        }
+    ];
+    for (const p of posts) {
+        if (p.lang === 'es') continue; // added below as the twin of its EN post
+        blogUrls.push({
+            loc: `${BLOG_URL}${p.slug}/`,
+            lastmod: p.date,
+            changefreq: 'monthly',
+            priority: '0.8'
+        });
+        if (esSlugs.has(p.slug)) {
+            blogUrls.push({
+                loc: `${ORIGIN}/es/blog/${p.slug}/`,
+                lastmod: p.date,
+                changefreq: 'monthly',
+                priority: '0.8'
+            });
+        }
+    }
 
     const allUrls = [...keepUrls, ...blogUrls];
 
@@ -361,14 +408,28 @@ function updateSitemap(posts) {
         xml += `    <lastmod>${u.lastmod}</lastmod>\n`;
         xml += `    <changefreq>${u.changefreq}</changefreq>\n`;
         xml += `    <priority>${u.priority}</priority>\n`;
-        // hreflang only where a translation actually exists: the tool page has
-        // a real Spanish twin at /es/, the blog does not. Claiming one anyway
-        // sent Google from an English article to the Spanish homepage - a
-        // different page entirely - which is the classic wrong-hreflang error.
+        // hreflang only where a translation actually exists. Claiming a twin
+        // that doesn't exist sends Google from an English page to a different
+        // page entirely - the classic wrong-hreflang error.
         if (u.loc === ORIGIN + '/' || u.loc === ORIGIN + '/es/') {
             xml += `    <xhtml:link rel="alternate" hreflang="en" href="${ORIGIN}/"/>\n`;
             xml += `    <xhtml:link rel="alternate" hreflang="es" href="${ORIGIN}/es/"/>\n`;
             xml += `    <xhtml:link rel="alternate" hreflang="x-default" href="${ORIGIN}/"/>\n`;
+        } else if (u.loc.startsWith(BLOG_URL) || u.loc.startsWith(`${ORIGIN}/es/blog/`)) {
+            // Blog article pair: EN <-> ES. Determine the twin from the slug.
+            const slugMatch = u.loc.match(/\/blog\/([^\/]+)\/$/) || u.loc.match(/\/es\/blog\/([^\/]+)\/$/);
+            if (slugMatch) {
+                const slug = slugMatch[1];
+                const enUrl = `${BLOG_URL}${slug}/`;
+                const esUrl = `${ORIGIN}/es/blog/${slug}/`;
+                const hasEsTwin = esSlugs.has(slug);
+                // x-default points at the EN version (the source of truth).
+                xml += `    <xhtml:link rel="alternate" hreflang="en" href="${enUrl}"/>\n`;
+                if (hasEsTwin) {
+                    xml += `    <xhtml:link rel="alternate" hreflang="es" href="${esUrl}"/>\n`;
+                }
+                xml += `    <xhtml:link rel="alternate" hreflang="x-default" href="${enUrl}"/>\n`;
+            }
         }
         xml += '  </url>\n';
     }
@@ -437,6 +498,85 @@ function generateBlogIndex(posts, template) {
             }))
         }, null, 2))
         .replace(/\{\{SLUG\}\}/g, '')
+        // The index page has no language switcher, so the per-article URL
+        // placeholders go empty; only LANG and HREFLANG matter here.
+        .replace(/\{\{LANG\}\}/g, 'en')
+        .replace(/\{\{ARIA_EN\}\}/g, 'true')
+        .replace(/\{\{ARIA_ES\}\}/g, 'false')
+        .replace(/\{\{ES_URL\}\}/g, '')
+        .replace(/\{\{EN_URL\}\}/g, '')
+        // Fix double slash in ES hreflang for index page
+        .replace(/\/es\/blog\/\//g, '/es/blog/');
+
+    return indexTemplate;
+}
+
+/**
+ * ES blog index: same shape as the EN index, but links point at the ES twins
+ * (/es/blog/<slug>/) and the copy is in Spanish.
+ */
+function generateEsBlogIndex(posts, template) {
+    const sorted = [...posts].sort((a, b) => b.date.localeCompare(a.date));
+
+    let itemsHtml = '';
+    for (const p of sorted) {
+        itemsHtml += `
+            <article style="background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem;">
+                <h2 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 0.5rem;">
+                    <a href="/es/blog/${p.slug}/" style="color: var(--fg);">${escapeHtml(p.title)}</a>
+                </h2>
+                <p style="color: var(--fg-muted); margin-bottom: 0.75rem;">${escapeHtml(p.description)}</p>
+                <div style="display: flex; align-items: center; gap: 1rem; font-size: 0.875rem; color: var(--fg-muted); flex-wrap: wrap;">
+                    <time datetime="${p.date}">${formatDateHuman(p.date)}</time>
+                    <span class="cluster" style="background: var(--bg); padding: 0.125rem 0.5rem; border-radius: 999px; font-size: 0.75rem; border: 1px solid var(--border);">${escapeHtml(p.cluster)}</span>
+                </div>
+                <a href="/es/blog/${p.slug}/" style="display: inline-block; margin-top: 0.75rem; color: var(--accent); font-size: 0.875rem;">Leer →</a>
+            </article>
+        `;
+    }
+
+    const today = sorted.length > 0 ? sorted[0].date : new Date().toISOString().slice(0,10);
+    const indexTemplate = template
+        .replace(/\{\{TITLE\}\}/g, 'Blog')
+        .replace(/\{\{DESCRIPTION\}\}/g, 'Últimos artículos sobre herramientas JSON, validación, conversión y flujos de datos B2B.')
+        .replace(/\{\{CANONICAL\}\}/g, `${ORIGIN}/es/blog/`)
+        .replace(/\{\{DATE_ISO\}\}/g, today)
+        .replace(/\{\{DATE_HUMAN\}\}/g, formatDateHuman(today))
+        .replace(/\{\{CLUSTER\}\}/g, 'blog')
+        .replace(/\{\{KEYWORDS\}\}/g, 'json, formateador, validador, convertidor, esquema, b2b')
+        .replace(/\{\{BODY\}\}/g, `
+            <nav class="breadcrumbs" aria-label="Ruta de navegación">
+                <a href="/es/">Inicio</a>
+                <span>/</span>
+                <span aria-current="page">Blog</span>
+            </nav>
+            <h1 style="font-size: 2rem; font-weight: 700; margin-bottom: 2rem;">Blog</h1>
+            <div>${itemsHtml}</div>
+        `)
+        .replace(/\{\{JSONLD\}\}/g, JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'Blog',
+            name: 'LocalJSON Blog',
+            url: `${ORIGIN}/es/blog/`,
+            blogPosts: sorted.map(p => ({
+                '@type': 'BlogPosting',
+                headline: p.title,
+                url: `${ORIGIN}/es/blog/${p.slug}/`,
+                datePublished: p.date
+            }))
+        }, null, 2))
+        .replace(/\{\{SLUG\}\}/g, '')
+        // The index page has no language switcher; LANG marks the page language,
+        // the per-article URL placeholders go empty.
+        .replace(/\{\{LANG\}\}/g, 'es')
+        .replace(/\{\{ARIA_EN\}\}/g, 'false')
+        .replace(/\{\{ARIA_ES\}\}/g, 'true')
+        .replace(/\{\{ES_URL\}\}/g, '')
+        .replace(/\{\{EN_URL\}\}/g, '')
+        .replace(/\{\{HREFLANG\}\}/g, `
+    <link rel="alternate" hreflang="en" href="${BLOG_URL}">
+    <link rel="alternate" hreflang="es" href="${ORIGIN}/es/blog/">
+    <link rel="alternate" hreflang="x-default" href="${BLOG_URL}">`)
         // Fix double slash in ES hreflang for index page
         .replace(/\/es\/blog\/\//g, '/es/blog/');
 
@@ -534,7 +674,7 @@ function build() {
     // Pre-scan: collect all slugs and frontmatter to build slugMap for internal link resolution
     const postsMeta = [];
     const slugMap = new Map();
-    const seenSlugs = new Set();
+    const seenSlugs = new Map();
 
     for (const file of files) {
         const content = fs.readFileSync(path.join(POSTS_DIR, file), 'utf8');
@@ -542,21 +682,41 @@ function build() {
         if (!frontmatter) {
             fail(`no frontmatter found in ${file}`);
         }
+            // lang defaults to en; an ES post lives next to its EN twin and must
+        // name it via the translationOf field so hreflang can pair them.
+        if (!frontmatter.lang) frontmatter.lang = 'en';
+        if (!frontmatter.translationOf && frontmatter.lang === 'es') {
+            fail(`${file}: an "es" post needs "translationOf: <en-slug>" so hreflang can pair them`);
+        }
+        if (frontmatter.translationOf && frontmatter.lang !== 'es') {
+            fail(`${file}: "translationOf" is only valid on an "es" post`);
+        }
         for (const field of REQUIRED_FIELDS) {
             if (!frontmatter[field] || (Array.isArray(frontmatter[field]) && frontmatter[field].length === 0)) {
                 fail(`missing required field "${field}" in ${file}`);
             }
         }
         const slug = frontmatter.slug;
-        if (seenSlugs.has(slug)) {
-            fail(`duplicate slug "${slug}" found in ${file}`);
+        // A slug may appear twice only when it's an EN/ES translation pair:
+        // the EN post (lang: en) and its ES twin (lang: es, translationOf:
+        // <slug>). Any other repetition is a genuine duplicate.
+        const existing = seenSlugs.get(slug);
+        if (existing) {
+            if (existing.lang === frontmatter.lang) {
+                fail(`duplicate slug "${slug}" with same lang "${frontmatter.lang}" in ${file}`);
+            }
+            if (frontmatter.lang === 'es' && frontmatter.translationOf !== slug) {
+                fail(`${file}: an "es" twin of slug "${slug}" must set translationOf: "${slug}"`);
+            }
+        } else {
+            seenSlugs.set(slug, { lang: frontmatter.lang });
         }
-        seenSlugs.add(slug)
         if (!/^[a-z0-9-]+$/.test(slug)) {
             fail(`invalid slug "${slug}" in ${file} — must be lowercase, hyphens only`);
         }
         postsMeta.push({ file, frontmatter, slug });
-        slugMap.set(slug, { title: frontmatter.title, ...frontmatter });
+        // slugMap is keyed by "slug:lang" so EN and ES twins coexist.
+        slugMap.set(`${slug}:${frontmatter.lang}`, { title: frontmatter.title, ...frontmatter });
     }
 
     const posts = [];
@@ -579,11 +739,22 @@ function build() {
             warn(`post "${slug}" has 0 internal links`);
         }
 
-        const canonical = `${BLOG_URL}${slug}/`;
+        const isEs = frontmatter.lang === 'es';
+        const canonical = isEs ? `${ORIGIN}/es/blog/${slug}/` : `${BLOG_URL}${slug}/`;
         const jsonLd = buildJsonLd(frontmatter, canonical);
-        const pageHtml = renderTemplate(template, frontmatter, bodyHtml, canonical, jsonLd, slug);
+        // Locate the translation twin via the slug:lang keyed map so EN and ES
+        // twins (same slug, different lang) resolve to the right URL.
+        const twinLang = isEs ? 'en' : 'es';
+        const twinKey = isEs ? frontmatter.translationOf : slug;
+        const twin = twinKey && slugMap.get(`${twinKey}:${twinLang}`);
+        // The pair must exist as a generated page, otherwise hreflang would
+        // point at nothing.
+        const pairUrl = twin
+            ? (isEs ? `${BLOG_URL}${twinKey}/` : `${ORIGIN}/es/blog/${twinKey}/`)
+            : null;
+        const pageHtml = renderTemplate(template, frontmatter, bodyHtml, canonical, jsonLd, slug, isEs, pairUrl);
 
-        const outDir = path.join(BLOG_DIR, slug);
+        const outDir = isEs ? path.join(ROOT, 'es', 'blog', slug) : path.join(BLOG_DIR, slug);
         fs.mkdirSync(outDir, { recursive: true });
         const outPath = path.join(outDir, 'index.html');
         fs.writeFileSync(outPath, pageHtml, 'utf8');
@@ -595,16 +766,25 @@ function build() {
             description: frontmatter.description,
             date: frontmatter.date,
             cluster: frontmatter.cluster,
-            canonical
+            canonical,
+            lang: frontmatter.lang,
+            translationOf: frontmatter.translationOf || null
         });
-
-        slugMap.set(slug, { title: frontmatter.title, ...frontmatter });
     }
 
-    // Generate blog index
+    // Generate blog indexes: EN at /blog/, ES at /es/blog/
     const indexHtml = generateBlogIndex(posts, template);
     fs.writeFileSync(path.join(BLOG_DIR, 'index.html'), indexHtml, 'utf8');
     info(`generated blog/index.html (${posts.length} posts)`);
+
+    const esPosts = posts.filter(p => p.lang === 'es');
+    if (esPosts.length > 0) {
+        const esIndexHtml = generateEsBlogIndex(esPosts, template);
+        const esBlogDir = path.join(ROOT, 'es', 'blog');
+        fs.mkdirSync(esBlogDir, { recursive: true });
+        fs.writeFileSync(path.join(esBlogDir, 'index.html'), esIndexHtml, 'utf8');
+        info(`generated es/blog/index.html (${esPosts.length} posts)`);
+    }
 
     // Update sitemap
     updateSitemap(posts);

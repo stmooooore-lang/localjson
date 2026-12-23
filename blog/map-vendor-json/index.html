@@ -18,8 +18,8 @@
     <meta name="keywords" content="json, map vendor json">
     <title>Mapping Vendor JSON to Your Schema | LocalJSON Blog</title>
     <link rel="canonical" href="https://localjson-black.vercel.app/blog/map-vendor-json/">
-    <link rel="alternate" hreflang="en" href="https://localjson-black.vercel.app/blog/map-vendor-json/">
-    <link rel="alternate" hreflang="x-default" href="https://localjson-black.vercel.app/blog/map-vendor-json/">
+<link rel="alternate" hreflang="en" href="https://localjson-black.vercel.app/blog/map-vendor-json/">
+<link rel="alternate" hreflang="x-default" href="https://localjson-black.vercel.app/blog/map-vendor-json/">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     
     <!-- Open Graph / Facebook -->
@@ -283,19 +283,13 @@ def transform_vendor_order(raw: dict) -&gt; dict:
     </footer>
 
     <script>
-        // Language switcher (static blog pages - no I18N dict, just navigation)
+        // Language switcher (static blog pages - navigation between the EN and
+        // ES twins of this article; the builder writes both URLs).
         document.querySelectorAll('.lang-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const lang = btn.getAttribute('data-lang');
-                const currentPath = window.location.pathname;
-                let newPath;
-                if (lang === 'es') {
-                    // /es/blog/ does not exist yet — send ES readers to the Spanish home.
-                    newPath = '/es/';
-                } else {
-                    newPath = currentPath.replace('/es/blog/', '/blog/');
-                }
-                window.location.href = newPath;
+                const target = lang === 'es' ? '' : 'https://localjson-black.vercel.app/blog/map-vendor-json/';
+                if (target) window.location.href = target;
             });
         });
     </script>

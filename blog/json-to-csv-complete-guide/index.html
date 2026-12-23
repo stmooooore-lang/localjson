@@ -18,8 +18,8 @@
     <meta name="keywords" content="json to csv, convert json to csv, json to excel">
     <title>JSON to CSV: The Complete Guide (Excel, Python, APIs) | LocalJSON Blog</title>
     <link rel="canonical" href="https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/">
-    <link rel="alternate" hreflang="en" href="https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/">
-    <link rel="alternate" hreflang="x-default" href="https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/">
+<link rel="alternate" hreflang="en" href="https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/">
+<link rel="alternate" hreflang="x-default" href="https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     
     <!-- Open Graph / Facebook -->
@@ -307,19 +307,13 @@ with open(&#039;output.csv&#039;, &#039;w&#039;, newline=&#039;&#039;, encoding=
     </footer>
 
     <script>
-        // Language switcher (static blog pages - no I18N dict, just navigation)
+        // Language switcher (static blog pages - navigation between the EN and
+        // ES twins of this article; the builder writes both URLs).
         document.querySelectorAll('.lang-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const lang = btn.getAttribute('data-lang');
-                const currentPath = window.location.pathname;
-                let newPath;
-                if (lang === 'es') {
-                    // /es/blog/ does not exist yet — send ES readers to the Spanish home.
-                    newPath = '/es/';
-                } else {
-                    newPath = currentPath.replace('/es/blog/', '/blog/');
-                }
-                window.location.href = newPath;
+                const target = lang === 'es' ? '' : 'https://localjson-black.vercel.app/blog/json-to-csv-complete-guide/';
+                if (target) window.location.href = target;
             });
         });
     </script>
