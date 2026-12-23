@@ -111,6 +111,34 @@
         "coverageState": "URL is unknown to Google",
         "checkedAt": "2026-12-23"
       }
+    },
+    "https://localjson-black.vercel.app/es/blog/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": null
+      },
+      "google": {
+        "indexed": false,
+        "verdict": "NEUTRAL",
+        "coverageState": "URL is unknown to Google",
+        "checkedAt": "2026-12-23"
+      }
+    },
+    "https://localjson-black.vercel.app/es/blog/compare-json-files/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": null
+      },
+      "google": {
+        "indexed": false,
+        "verdict": "NEUTRAL",
+        "coverageState": "URL is unknown to Google",
+        "checkedAt": "2026-12-23"
+      }
     }
   },
   "schedule": {
