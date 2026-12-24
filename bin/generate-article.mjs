@@ -180,6 +180,35 @@ function fallbackDescription(title) {
   return desc;
 }
 
+/**
+ * Translate article body prose to Spanish via Gemini.
+ *
+ * Preserves untouched: fenced code blocks, {{SCREENSHOT:name}} placeholders,
+ * [[slug]] internal links, URLs, and HTML entities. Only natural-language
+ * prose is translated, so code snippets and data stay valid.
+ */
+async function translateToSpanish(systemPrompt, body, topic) {
+  const userPrompt = `Translate the following blog article body from English to Spanish.
+
+Rules:
+- Translate all natural-language prose (headings, paragraphs, lists, table cell text).
+- Do NOT translate fenced code blocks (\`\`\` ... \`\`\`) — keep them exactly as-is.
+- Do NOT translate {{SCREENSHOT:name}} placeholders — keep them exactly.
+- Do NOT translate [[slug]] internal links — keep them exactly.
+- Do NOT translate URLs — keep them exactly.
+- Do NOT translate HTML entities like \&quot; — keep them exactly.
+- Keep all markdown structure (headings, lists, tables, fences) intact.
+- Return only the translated body, no frontmatter, no intro, no closing text.
+
+Article title (for context): ${topic.title}
+
+--- BEGIN BODY ---
+${body}
+--- END BODY ---`;
+
+  return (await callGemini(systemPrompt, userPrompt)).trim();
+}
+
 async function main() {
   // 1. Load system prompt
   const systemPrompt = fs.readFileSync(WRITER_PATH, 'utf8');
@@ -316,6 +345,34 @@ screenshot-alt: "${safeFmAlt}"
 
   fs.writeFileSync(outPath, finalFm + body, 'utf8');
   console.log(`[generate-article] Written article to ${outPath}`);
+
+  // 4b. Spanish translation — published in the same run so EN and ES go out
+  // together (same commit, same schedule). Code blocks, screenshots, internal
+  // links and URLs stay in English; only prose is translated.
+  try {
+    console.log('[generate-article] Step 4/4: Spanish translation');
+    const esBody = await translateToSpanish(systemPrompt, body, topic);
+    const esFm = `---
+slug: ${topic.slug}
+title: "${(fmFields.title || safeTitle).replace(/"/g, '\\"')}"
+description: "${(fmFields.description || fallbackDescription(safeTitle)).replace(/"/g, '\\"')}"
+date: ${fmFields.date || date}
+author: ${fmFields.author || 'LocalJSON'}
+cluster: ${fmFields.cluster || topic.cluster || 'general'}
+keywords: ${fmFields.keywords || `["json", "${topic.slug.replace(/-/g, ' ')}"]`}
+screenshot-alt: "${(fmFields['screenshot-alt'] || `LocalJSON interface for ${safeTitle}`).replace(/"/g, '\\"')}"
+lang: es
+translationOf: ${topic.slug}
+---
+
+`;
+    const esPath = path.join(POSTS_DIR, `es-${topic.slug}.md`);
+    fs.writeFileSync(esPath, esFm + esBody, 'utf8');
+    console.log(`[generate-article] Written Spanish translation to ${esPath}`);
+  } catch (err) {
+    // Translation failure must not block the EN article: it already published.
+    console.error('[generate-article] Spanish translation failed:', err.message);
+  }
 
   // 5. Update plan.json
   const plan = JSON.parse(fs.readFileSync(PLAN_PATH, 'utf8'));
