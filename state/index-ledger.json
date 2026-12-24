@@ -94,7 +94,7 @@
       "google": {
         "indexed": false,
         "verdict": "NEUTRAL",
-        "coverageState": "URL is unknown to Google",
+        "coverageState": "Discovered - currently not indexed",
         "checkedAt": "2026-12-24"
       }
     },
