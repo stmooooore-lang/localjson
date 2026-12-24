@@ -94,7 +94,7 @@
       "google": {
         "indexed": false,
         "verdict": "NEUTRAL",
-        "coverageState": "Discovered - currently not indexed",
+        "coverageState": "URL is unknown to Google",
         "checkedAt": "2026-12-24"
       }
     },
@@ -149,9 +149,9 @@
       },
       "google": {
         "indexed": false,
-        "verdict": null,
-        "coverageState": null,
-        "checkedAt": null
+        "verdict": "NEUTRAL",
+        "coverageState": "URL is unknown to Google",
+        "checkedAt": "2026-12-24"
       }
     }
   },
