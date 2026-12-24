@@ -139,6 +139,20 @@
         "coverageState": "URL is unknown to Google",
         "checkedAt": "2026-12-24"
       }
+    },
+    "https://localjson-black.vercel.app/es/blog/json-formatter-online/": {
+      "bing": {
+        "indexed": false,
+        "impressions": 0,
+        "submittedAt": null,
+        "checkedAt": "2026-12-24"
+      },
+      "google": {
+        "indexed": false,
+        "verdict": null,
+        "coverageState": null,
+        "checkedAt": null
+      }
     }
   },
   "schedule": {
